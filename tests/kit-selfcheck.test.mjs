@@ -1,0 +1,296 @@
+// Wyatt self-check. Fails when the kit's own rules drift.
+//
+//     npm test
+//
+// Each test names the edit that would make it fail. Copy-only blocks are found by
+// their markers (<!-- wyatt:copy-only NAME --> ... <!-- /wyatt:copy-only -->), not by
+// headings, so renaming a heading does not break the test.
+//
+// Why: instructions kept in two places drift apart. A dispatch rebuilt from memory
+// once brought back two errors that were already fixed, and a rule was updated
+// everywhere except the one place that governed.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { globToRegExp } from "../scripts/lib/settings.mjs";
+import { EXAMPLE_LIST, LOCAL_LIST, findList, loadPatterns, scan } from "../scripts/scan-private-strings.mjs";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (rel) => readFileSync(path.join(root, rel), "utf8");
+
+function kitFiles() {
+  // Inside a git checkout, list what git would commit: tracked files plus untracked
+  // files that are not ignored. Local test folders stay out.
+  try {
+    const listed = execFileSync("git", ["-c", "core.quotePath=false", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: root, encoding: "utf8" })
+      .split("\0")
+      .filter((f) => f && /\.(md|mjs|ps1|json|txt)$/.test(f) && existsSync(path.join(root, f)));
+    return listed.filter((f) => !/kickoff brief/i.test(f) && f !== LOCAL_LIST);
+  } catch {
+    // Not a git checkout (an unpacked copy of the kit): walk the folder instead.
+  }
+  const out = [];
+  const walk = (dir, prefix) => {
+    for (const name of readdirSync(dir)) {
+      if ([".git", "node_modules"].includes(name)) continue;
+      const full = path.join(dir, name);
+      const rel = prefix ? `${prefix}/${name}` : name;
+      if (statSync(full).isDirectory()) walk(full, rel);
+      else if (/\.(md|mjs|ps1|json|txt)$/.test(name)) out.push(rel);
+    }
+  };
+  walk(root, "");
+  // The kickoff brief and other private planning notes are not part of the kit.
+  // The local private-string list is ignored by git and never part of the kit either.
+  return out.filter((f) => !/kickoff brief/i.test(f) && f !== LOCAL_LIST);
+}
+
+const OPEN = /<!-- wyatt:copy-only ([a-z0-9-]+) -->\r?\n([\s\S]*?)<!-- \/wyatt:copy-only -->/g;
+
+function copyOnlyBlocks() {
+  const blocks = [];
+  for (const file of kitFiles()) {
+    for (const [, name, body] of read(file).matchAll(OPEN)) blocks.push({ file, name, body });
+  }
+  return blocks;
+}
+
+/** The lines that make a block recognisable: long, not fences, not placeholders only. */
+function fingerprint(body) {
+  return body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 40 && !l.startsWith("```"));
+}
+
+const EXPECTED_BLOCKS = [
+  "dispatch-command",
+  "dispatch-prompt",
+  "correction-command",
+  "correction-prompt",
+  "question-command",
+  "question-prompt",
+  "verify-command",
+  "second-opinion-command",
+  "sensitive-red-team-command",
+  "second-opinion-prompt",
+  "red-team-prompt",
+  "sensitive-red-team-prompt",
+];
+
+test("every copy-only block exists exactly once, in templates/dispatch.md (fails if one is deleted, renamed or copied into another marked block)", () => {
+  const blocks = copyOnlyBlocks();
+  for (const name of EXPECTED_BLOCKS) {
+    const found = blocks.filter((b) => b.name === name);
+    assert.equal(found.length, 1, `block "${name}" appears ${found.length} times`);
+    assert.equal(found[0].file, "templates/dispatch.md", `block "${name}" lives in ${found[0].file}`);
+  }
+});
+
+test("no copy-only block is pasted anywhere else, marked or not (fails if a skill or the rulebook carries a second copy)", () => {
+  const blocks = copyOnlyBlocks();
+  for (const file of kitFiles()) {
+    if (file === "templates/dispatch.md" || file.startsWith("tests/")) continue;
+    const text = read(file);
+    for (const block of blocks) {
+      for (const line of fingerprint(block.body)) {
+        assert.ok(!text.includes(line), `${file} repeats a line of block "${block.name}": ${line}`);
+      }
+    }
+  }
+});
+
+test("copy-only markers are balanced (fails if a closing marker is lost)", () => {
+  const text = read("templates/dispatch.md");
+  const opens = (text.match(/<!-- wyatt:copy-only /g) ?? []).length;
+  const closes = (text.match(/<!-- \/wyatt:copy-only -->/g) ?? []).length;
+  assert.equal(opens, closes);
+});
+
+test("the dispatch prompt keeps its stop rules and its one final verdict line (fails if a clause is dropped as boilerplate)", () => {
+  const body = copyOnlyBlocks().find((b) => b.name === "dispatch-prompt").body;
+  for (const phrase of [
+    "Work only inside it",
+    "do not create or switch branches",
+    "commit, push",
+    "no network access",
+    "do not choose one",
+    "cannot both",
+    "WYATT-VERDICT: PASSED",
+    "WYATT-VERDICT: FAILED",
+    "WYATT-VERDICT: STOPPED",
+    "as its very last line",
+    '"completed"',
+    "even when you\nbelieve the failure is unrelated",
+  ]) {
+    assert.ok(body.includes(phrase), `dispatch prompt lost: ${phrase}`);
+  }
+});
+
+test("the merge gate stops on a missing check (fails if condition 3 is weakened back to 'checks pass')", () => {
+  const rb = read("rulebook/RULEBOOK.md");
+  assert.match(rb, /Every expected check is present and passed/);
+  assert.match(rb, /missing, never started or still running is a\s+stop/);
+  assert.match(rb, /If any condition fails, the lead stops/);
+});
+
+test("the sensitive-area question is per run and is asked again when risk grows (fails if a yes becomes standing)", () => {
+  const rb = read("rulebook/RULEBOOK.md");
+  assert.match(rb, /covers this run and its chain of briefs only/);
+  assert.match(rb, /never a standing\s+permission/);
+  assert.match(rb, /riskier than what the owner agreed to/);
+  assert.match(rb, /no sensitive areas only if the owner records/);
+});
+
+test("only the owner can waive an independent review, and it is recorded (fails if the rule is softened)", () => {
+  const rb = read("rulebook/RULEBOOK.md");
+  assert.match(rb, /The lead never skips either review\. Only the owner can waive one/);
+  assert.match(read("templates/decision.md"), /## Second opinion and red team/);
+});
+
+test("big proposals are red-teamed and flagged to the owner (fails if either rule is dropped)", () => {
+  const rb = read("rulebook/RULEBOOK.md");
+  assert.match(rb, /a \*\*red team\*\*, which tries to break the plan/);
+  assert.match(rb, /\*\*Flag it first\.\*\*/);
+  assert.match(rb, /\*\*Sensitive work gets red-teamed too\.\*\*/);
+  assert.match(read("skills/wyatt-build/SKILL.md"), /(?<!sensitive-)red-team-prompt/);
+  assert.match(read("skills/wyatt-build/SKILL.md"), /`sensitive-red-team-prompt`/);
+});
+
+test("the owner signs off on changes people see or use (fails if merge condition 9 is dropped)", () => {
+  const rb = read("rulebook/RULEBOOK.md");
+  assert.match(rb, /9\. \*\*The owner has signed off on any change people see or use\*\*/);
+  assert.match(read("skills/wyatt-build/SKILL.md"), /all nine conditions/);
+  assert.match(read("templates/pr-writeup.md"), /Owner sign-off/);
+});
+
+test("the owner is not a mandatory merger (fails if a file makes the owner press merge again)", () => {
+  for (const file of kitFiles()) {
+    assert.doesNotMatch(read(file), /owner (must|always) (open|merge)s? every/i, file);
+  }
+});
+
+test("no closing keywords are recommended (fails if a template says 'Closes #')", () => {
+  for (const file of kitFiles().filter((f) => f.startsWith("templates/"))) {
+    const text = read(file).replace(/never "Closes" or "Fixes"/g, "");
+    assert.doesNotMatch(text, /\b(Closes|Fixes|Resolves) #\d+/, file);
+  }
+});
+
+test("no model names outside the settings file (fails if a model id is written into the rulebook, a skill or a template)", () => {
+  const modelish = /\b(gpt-\d|o\d-mini|claude-(opus|sonnet|haiku)|gemini-\d)/i;
+  for (const file of kitFiles()) {
+    if (file.startsWith("tests/") || file.startsWith("checks/")) continue;
+    assert.doesNotMatch(read(file), modelish, file);
+  }
+});
+
+test("no em dashes in the kit's text (fails if one is added)", () => {
+  for (const file of kitFiles()) {
+    assert.ok(!read(file).includes("\u2014"), `${file} has an em dash`);
+  }
+});
+
+test("the settings template parses and has every field the scripts read (fails if a field is renamed)", () => {
+  const settings = JSON.parse(read("templates/wyatt.settings.json"));
+  for (const key of [
+    "project", "paths", "commands", "checks", "brief_checker", "agents", "builder", "review", "data_sharing",
+    "read_only_paths", "builder_forbidden_paths", "sensitive_areas", "no_sensitive_areas_decision",
+    "owner_only_merge_paths", "merge_deploys", "no_deploy_windows", "direct_to_main_paths",
+  ]) {
+    assert.ok(key in settings, `settings template lost "${key}"`);
+  }
+  assert.deepEqual(Object.keys(settings.builder.models).sort(), ["default", "escalation", "mechanical", "reasoning"]);
+  assert.equal(settings.wyatt, "2");
+  assert.ok(settings.agents[settings.builder.agent], "builder.agent names no entry under agents");
+  for (const role of ["second_opinion", "red_team", "sensitive_red_team"]) {
+    assert.ok(settings.agents[settings.review[role].agent], `review.${role}.agent names no entry under agents`);
+  }
+  assert.ok(Array.isArray(settings.data_sharing.companies), "data_sharing.companies must be a list");
+  for (const key of ["codex_command", "windows_sandbox", "sandbox_shell_dir"]) {
+    assert.ok(!(key in settings.builder), `builder.${key} belongs in the machine file, not the committed settings`);
+  }
+  for (const key of ["command", "windows_sandbox", "shell_dir"]) {
+    assert.ok(read("templates/SETTINGS-REFERENCE.md").includes(`\`${key}\``), `SETTINGS-REFERENCE.md does not explain the machine file's "${key}"`);
+  }
+  const reference = read("templates/SETTINGS-REFERENCE.md");
+  for (const key of Object.keys(settings)) {
+    if (key === "wyatt") continue;
+    assert.ok(reference.includes(key), `SETTINGS-REFERENCE.md does not explain "${key}"`);
+  }
+});
+
+test("every agent command block goes through the launcher (fails if a block calls an agent directly)", () => {
+  const dispatch = read("templates/dispatch.md");
+  const commands = [...dispatch.matchAll(/^```powershell\n([\s\S]*?)```/gm)].map((m) => m[1]);
+  assert.ok(commands.length >= 5, "expected at least five command blocks in templates/dispatch.md");
+  for (const block of commands) {
+    const [first, ...lines] = block.trim().split("\n");
+    assert.equal(first, "Set-Location -LiteralPath '{repo_root}'", "a command block does not start in the main checkout");
+    for (const line of lines) {
+      const verb = line.match(/^node '\{launcher\}' (run|correct|ask|verify|review) /)?.[1];
+      assert.ok(verb, `a command block runs something other than the launcher: ${line}`);
+      // Every value that can be a path sits in single quotes, so a space cannot split it.
+      for (const flag of ["--worktree", "--brief", "--prompt-file", "--input"]) {
+        if (line.includes(`${flag} `)) assert.match(line, new RegExp(`${flag} '\\{[^']*'`), `${flag} is not quoted in: ${line}`);
+      }
+      const required = { run: ["--worktree", "--start", "--brief", "--tier", "--prompt-file"], correct: ["--run", "--prompt-file"], ask: ["--run", "--prompt-file"], verify: ["--run"], review: ["--role", "--commit", "--prompt-file"] };
+      for (const flag of required[verb]) assert.ok(line.includes(`${flag} `), `${verb} is missing ${flag}: ${line}`);
+    }
+  }
+  assert.doesNotMatch(dispatch, /\bcodex(\.cmd)? exec\b|\{launcher\} exec/, "a block calls Codex directly");
+});
+
+test("every relative link in the rulebook and skills points at a file that exists (fails if a template is moved)", () => {
+  const sources = kitFiles().filter((f) => f.startsWith("rulebook/") || f.startsWith("skills/") || f === "README.md");
+  for (const file of sources) {
+    for (const [, target] of read(file).matchAll(/\]\((?!https?:|#)([^)#\s]+)/g)) {
+      const resolved = path.join(root, path.dirname(file), target);
+      assert.ok(existsSync(resolved), `${file} links to missing ${target}`);
+    }
+  }
+});
+
+test("the rulebook names the scripts the skills call, and they exist (fails if a script is renamed)", () => {
+  for (const script of ["check-brief.mjs", "cleanup-worktrees.ps1", "invoke-builder.ps1", "invoke-agent.mjs", "check-direct-to-main.mjs", "check-builder-diff.mjs"]) {
+    assert.ok(existsSync(path.join(root, "scripts", script)), `scripts/${script} is missing`);
+  }
+});
+
+test("glob matching used by the scripts behaves (fails if docs/briefs/** stops matching its own files)", () => {
+  assert.ok(globToRegExp("docs/briefs/**").test("docs/briefs/001-a.md"));
+  assert.ok(globToRegExp("docs/briefs/**").test("docs/briefs"));
+  assert.ok(!globToRegExp("docs/briefs/**").test("docs/briefs-old/x.md"));
+  assert.ok(globToRegExp("src/*.ts").test("src/a.ts"));
+  assert.ok(!globToRegExp("src/*.ts").test("src/x/a.ts"));
+});
+
+// The real private-string list lives outside the repository (see scripts/scan-private-strings.mjs).
+// Without it these tests are skipped with the reason, never reported as passed.
+const privateList = findList(root);
+const noList = privateList.path ? false : `${privateList.reason} The private-string scan did not run.`;
+
+test("the private-string scan is clean (fails if a private name, path or detail enters the kit)", { skip: noList }, () => {
+  assert.ok(loadPatterns(privateList.path).length > 0, `the list at ${privateList.path} has no entries`);
+  const hits = scan(root, privateList.path);
+  assert.deepEqual(hits, [], hits.map((h) => `${h.file}:${h.line} "${h.pattern}"`).join("\n"));
+});
+
+test("the committed example list holds none of the real private strings (fails if a real entry is pasted into it)", { skip: noList }, () => {
+  const example = read(EXAMPLE_LIST).toLowerCase();
+  const leaked = loadPatterns(privateList.path).filter((p) => example.includes(p.toLowerCase()));
+  assert.equal(leaked.length, 0, `${EXAMPLE_LIST} contains ${leaked.length} real private string(s)`);
+});
+
+test("the old in-repo private-string list is gone (fails if checks/private-strings.txt comes back)", () => {
+  assert.ok(!existsSync(path.join(root, "checks/private-strings.txt")), "checks/private-strings.txt must not be in the kit");
+});
+
+test("a builder or reviewer started by the launcher is told it is not the lead (fails if the CLAUDE.md template loses the WYATT_ROLE line)", () => {
+  assert.match(read("templates/CLAUDE.md"), /If the environment variable `WYATT_ROLE` is set[\s\S]*not as the lead/);
+  assert.match(read("scripts/invoke-agent.mjs"), /WYATT_ROLE: role/);
+});

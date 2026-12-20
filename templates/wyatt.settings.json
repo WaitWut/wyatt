@@ -1,0 +1,111 @@
+{
+  "wyatt": "2",
+  "project": {
+    "name": "Example Shop",
+    "repo_root": "D:/code/example-shop",
+    "main_branch": "main",
+    "remote": "origin"
+  },
+  "paths": {
+    "briefs": "docs/briefs",
+    "decisions": "docs/decisions",
+    "worktrees": ".wyatt-worktrees",
+    "branch_prefix": "wyatt/",
+    "agents_file": "AGENTS.md",
+    "state_of_play": "GitHub Project board"
+  },
+  "commands": {
+    "install": "npm ci",
+    "format": "npm run format",
+    "verify": "npm run verify"
+  },
+  "checks": {
+    "expected": [
+      "build-and-test"
+    ]
+  },
+  "brief_checker": {
+    "search_roots": [
+      "",
+      "web",
+      "api"
+    ]
+  },
+  "agents": {
+    "codex": {
+      "adapter": "codex"
+    },
+    "claude": {
+      "adapter": "claude"
+    }
+  },
+  "builder": {
+    "agent": "codex",
+    "default_effort": "medium",
+    "models": {
+      "mechanical": "<model id for mechanical work>",
+      "default": "<model id for most work>",
+      "reasoning": "<model id for work that needs real reasoning>",
+      "escalation": "<model id used only after reasoning fails>"
+    }
+  },
+  "review": {
+    "second_opinion": {
+      "agent": "codex",
+      "model": "<model id from a company other than the lead's>"
+    },
+    "red_team": {
+      "agent": "codex",
+      "model": "<model id from a company other than the lead's>"
+    },
+    "sensitive_red_team": {
+      "agent": "claude",
+      "model": "<model id from a company other than the builder's>"
+    }
+  },
+  "data_sharing": {
+    "companies": [],
+    "decision": "docs/decisions/YYYY-MM-DD-data-sharing.md"
+  },
+  "read_only_paths": [
+    "design/**",
+    "tests/fixtures/**"
+  ],
+  "builder_forbidden_paths": [
+    ".github/workflows/**",
+    "docs/decisions/**"
+  ],
+  "sensitive_areas": [
+    {
+      "name": "Checkout and payments",
+      "paths": [
+        "src/checkout/**",
+        "src/payments/**"
+      ],
+      "question": "This run includes checkout and payment changes. When they pass review, checks and the merge gate, may I merge them on my own for this run only?"
+    }
+  ],
+  "no_sensitive_areas_decision": null,
+  "owner_only_merge_paths": [
+    "content/legal/**"
+  ],
+  "merge_deploys": "Every merge to main deploys the website to production.",
+  "no_deploy_windows": [
+    {
+      "when": "Saturdays 08:00-18:00 America/New_York",
+      "reason": "Weekend sale; customers are on the site."
+    }
+  ],
+  "direct_to_main_paths": [
+    "docs/briefs/**",
+    "docs/decisions/**"
+  ],
+  "issues": {
+    "tracker": "github",
+    "labels": [
+      "bug",
+      "enhancement",
+      "design"
+    ]
+  }
+}

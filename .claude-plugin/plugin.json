@@ -1,0 +1,9 @@
+{
+  "name": "wyatt",
+  "displayName": "Wyatt",
+  "description": "What you asked, tested twice. A lead that plans, briefs, reviews and merges; a builder that writes the code; the owner only for real decisions.",
+  "author": { "name": "WaitWut" },
+  "repository": "https://github.com/WaitWut/wyatt",
+  "license": "MIT",
+  "keywords": ["workflow", "codex", "code-review", "briefs"]
+}

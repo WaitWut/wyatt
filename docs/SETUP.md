@@ -1,0 +1,184 @@
+# Setting Wyatt up
+
+About 30 minutes if the tools are already installed. Allow longer for a brand-new
+app that still needs its first automated check.
+
+There are two paths: a brand-new app, and an app whose code already exists. Both
+start with the same steps.
+
+## Quick path
+
+1. Install and check the tools, then install the Wyatt plugin (steps 1 to 3 below).
+2. Open your app's code in Claude Code and type: **Start a Wyatt session.**
+3. Say yes to the setup: Wyatt shows the files it wants to add; read the summary
+   and merge it. This is the one time you merge something yourself.
+
+The rest of this page is the detail behind those three steps.
+
+## Every app
+
+### 1. Install the tools
+
+On the Windows computer where the work will happen, install:
+
+1. **Git for Windows** from git-scm.com. Keep the default options.
+2. **Node.js** 20 or newer from nodejs.org.
+3. **PowerShell 7**, from the Microsoft Store or from the PowerShell releases page
+   on GitHub. If a builder run later fails because Codex cannot start PowerShell,
+   see "If Codex cannot start PowerShell" below.
+4. **The GitHub command line tool** from cli.github.com. Then, in PowerShell:
+   ```powershell
+   gh auth login
+   gh auth setup-git
+   ```
+   The second command lets Claude Code read a private Wyatt repository using the
+   same sign-in.
+5. **Codex.** In PowerShell:
+   ```powershell
+   npm install -g @openai/codex
+   codex login
+   ```
+6. **Claude Code**, either the Claude desktop app or the terminal version.
+
+### 2. Check your tools
+
+Open a new PowerShell window, so it sees everything you just installed, and run
+each command. A good answer looks like the one on the right.
+
+| Command | A good answer |
+|---|---|
+| `git --version` | `git version 2.40` or higher |
+| `node --version` | `v20` or higher, such as `v22.11.0` |
+| `pwsh --version` | `PowerShell 7.` and a number |
+| `gh auth status` | `Logged in to github.com` with your account |
+| `codex --version` | A version number, not "not recognized" |
+| `claude --version` | A version number. Needed for the Claude reviewer of sensitive work, even if you use the desktop app. |
+
+"Not recognized" means the tool is missing or the window was opened before you
+installed it. Wyatt runs the same checks when you start a session and tells you
+what's missing.
+
+### 3. Install the Wyatt plugin
+
+In Claude Code, type:
+
+```
+/plugin marketplace add WaitWut/wyatt
+/plugin install wyatt@wyatt
+```
+
+This installs Wyatt for every app on this computer. Then turn on automatic updates
+for the `wyatt` marketplace in `/plugin`, under Marketplaces. Without it you update
+by hand with `/plugin marketplace update wyatt`.
+
+**For one app only.** In a terminal, inside your app's folder, run these instead.
+`local` keeps the install to you on this app; `project` shares it with everyone who
+opens the same code.
+
+```powershell
+claude plugin marketplace add WaitWut/wyatt --scope local
+claude plugin install wyatt@wyatt --scope local
+```
+
+**From a copy on your computer.** If you have the Wyatt folder itself, for example
+to try a version that is not on GitHub, give its full path in place of
+`WaitWut/wyatt` in the first command. For one app only, from a copy:
+
+```powershell
+claude plugin marketplace add 'C:\path\to\wyatt' --scope local
+claude plugin install wyatt@wyatt --scope local
+```
+
+If the first command says the marketplace is "already on disk", it was added
+before; carry on with the second. `claude plugin list` shows the folder each
+install reads from. It can show one entry per app and version, and does not say
+which app each belongs to.
+
+After installing, start a new Claude Code session in your app's folder so the Wyatt
+skills load.
+
+Setup later writes `.claude/settings.json` in your app's code, which offers the
+plugin from GitHub to anyone else who opens it.
+
+### 4. Open your app's code
+
+Open your app's folder in Claude Code. In the desktop app, choose the folder when
+starting a session. In the terminal, `cd` into the folder and run `claude`.
+
+## A brand-new app
+
+1. Create an empty repository (repo) on GitHub and clone it to your computer. A repo
+   is the folder GitHub keeps your code and its history in.
+2. Add one automated check, even a trivial one. The merge gate cannot pass without
+   a check to read. If you are not sure how, ask Wyatt during setup: it writes the
+   check itself, shows you what it runs, and you merge that one yourself.
+3. In Claude Code, type: **Start a Wyatt session.**
+4. Wyatt checks your tools, sees there is no `wyatt.settings.json` and offers to set
+   your app up. Say yes.
+5. Answer its questions: what the app is, which areas are risky to change, what a
+   merge deploys, and which AI models to use. It recommends an answer for each.
+6. Say yes to the setup: Wyatt shows the files it wants to add; read the summary
+   and merge it. This is the one time you merge something yourself.
+
+If your main branch is protected so that nothing reaches it without a pull request,
+briefs go through a pull request too. Wyatt handles that; expect one small extra
+pull request per brief.
+
+## An app that already exists
+
+1. Make sure your main branch is clean and up to date.
+2. In Claude Code, type: **Start a Wyatt session.**
+3. Wyatt checks your tools, sees there is no `wyatt.settings.json` and offers setup.
+   Say yes.
+4. It reads your code to fill in test commands and automated checks, and never
+   overwrites a file. Where you already have an `AGENTS.md` or `CLAUDE.md`, it shows
+   you what it would add and asks about anything that conflicts.
+5. Answer the same questions as for a brand-new app.
+6. Say yes to the setup: read the summary and merge it yourself.
+
+If your app already keeps briefs in another folder, keep them there and point
+`paths.briefs` at it. Do not move old briefs; their history matters.
+
+## After setup
+
+Start every session with "Start a Wyatt session." Then say what you want. Wyatt
+asks before a run that touches a risky area, and tells you when something is
+merged or when it needs you.
+
+## If something goes wrong
+
+- **"No shell on the builder's machine."** You are in a cloud session. Codex runs on
+  your computer, so open your app's code in the desktop app or the terminal instead.
+- **You're in a Claude Projects cloud thread.** Cloud threads run on Linux without
+  your local setup, so Wyatt cannot run there. Start the thread on your own computer
+  instead. See [platforms](platforms.md#cloud-sessions-and-claude-projects).
+- **"Codex not found."** Set `command` for codex in the machine file
+  (`%LOCALAPPDATA%/wyatt/machine.json`) to where npm installed it. On Windows that
+  is usually `%APPDATA%/npm/codex.cmd`.
+- **"has no current sandbox proof" or "last sandbox check ... failed."** Wyatt starts no agent until its sandbox has
+  passed the check on your computer, and checks again after each Codex update. Ask
+  Wyatt to run the sandbox check, or run
+  `node <wyatt>/scripts/invoke-agent.mjs check --agent codex --model <cheapest model>`.
+- **If Codex cannot start PowerShell.** The builder runs no commands, and its
+  output has an error about creating the process, such as
+  `CreateProcessAsUserW failed: 5 (Access is denied.)`. Install the ZIP version of
+  PowerShell 7 to a folder of its own and set `shell_dir` for codex in the machine
+  file to that folder.
+- **"windows_sandbox", or every builder command "blocked by policy".** Builder runs
+  do not read your own Codex settings file, so on Windows the sandbox choice comes
+  from `windows_sandbox` in the machine file. Building needs `elevated`.
+- **Errors about other tools at the start of a builder run.** Builder runs do not
+  load your own Codex settings, so the tool servers (MCP servers) listed there
+  should not start. If such an error appears, open the run's `record.json` in
+  `%LOCALAPPDATA%/wyatt/runs/<run id>/` and check that its `argv` includes
+  `--ignore-user-config`.
+- **git inside the builder warns it cannot read the global ignore file.** The
+  sandbox user cannot read your own git settings. The warning does not affect the
+  run.
+- **git inside the builder says the folder is owned by someone else.** Codex's
+  sandbox runs as a different Windows user, so git's ownership check can refuse the
+  worktree. The builder can run `git -c safe.directory=<worktree> status` instead.
+  The lead checks the worktree itself afterwards either way.
+- **The merge gate keeps stopping on a missing check.** The names in
+  `checks.expected` must match the check names GitHub shows on a pull request
+  exactly.

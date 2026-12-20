@@ -1,0 +1,7 @@
+{
+  "name": "wyatt",
+  "owner": { "name": "WaitWut" },
+  "plugins": [
+    { "name": "wyatt", "source": "./", "description": "The Wyatt rulebook, skills, scripts and templates." }
+  ]
+}

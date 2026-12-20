@@ -1,0 +1,6 @@
+node_modules/
+# Private planning notes live beside the kit but are never committed.
+*kickoff brief*.md
+
+# The real private-string list. It lives outside the repository; see checks/private-strings.example.txt.
+checks/private-strings.local.txt

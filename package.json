@@ -1,0 +1,14 @@
+{
+  "name": "wyatt",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Wyatt runs the build so you can run the product.",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test \"tests/**/*.test.mjs\"",
+    "scan": "node scripts/scan-private-strings.mjs",
+    "check": "node --test \"tests/**/*.test.mjs\" && node scripts/scan-private-strings.mjs"
+  }
+}

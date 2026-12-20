@@ -1,0 +1,16 @@
+# Example private-string list. The entries below are made up.
+#
+# The real list holds names, paths and details from your private projects, so it must
+# never be committed. Keep it outside the repository and point the scan at it:
+#
+#     WYATT_PRIVATE_STRINGS=/path/to/private-strings.txt npm run scan
+#
+# or copy this file to checks/private-strings.local.txt (git ignores that name) and
+# replace the entries with your own. Without a list, the scan stops with an error.
+#
+# Format: one string per line, matched anywhere in a line, ignoring case.
+# Lines starting with # are comments.
+acme-widget-portal
+Pat Example
+C:\Users\someone\secret-project
+internal.example.invalid

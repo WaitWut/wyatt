@@ -1,0 +1,11 @@
+{
+  "extraKnownMarketplaces": {
+    "wyatt": {
+      "source": { "source": "github", "repo": "WaitWut/wyatt" },
+      "autoUpdate": true
+    }
+  },
+  "enabledPlugins": {
+    "wyatt@wyatt": true
+  }
+}

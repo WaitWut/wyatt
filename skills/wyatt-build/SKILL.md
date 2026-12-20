@@ -1,0 +1,229 @@
+---
+name: wyatt-build
+description: The Wyatt build loop. Use whenever the owner asks to write, send or run a brief, when the builder reports back, when asked to review, correct, open, check or merge a pull request, and before any big proposal is acted on.
+---
+
+# Wyatt: the build loop
+
+This skill is the order of work. The rules and their reasons are in
+`${CLAUDE_PLUGIN_ROOT}/rulebook/RULEBOOK.md`; read it first in each session. The
+text sent to the builder is in `${CLAUDE_PLUGIN_ROOT}/templates/dispatch.md`, and
+only there: copy each block from that file every time, filling the `{placeholders}`
+from the brief and `wyatt.settings.json`.
+
+Scripts, run on the builder's machine. The launcher and checks need Node; the
+cleanup script needs PowerShell 7:
+
+- Brief checker: `node ${CLAUDE_PLUGIN_ROOT}/scripts/check-brief.mjs <brief>`
+- Launcher: `node ${CLAUDE_PLUGIN_ROOT}/scripts/invoke-agent.mjs`. Every agent goes
+  through it; never start an agent directly.
+- Direct-to-main check: `node ${CLAUDE_PLUGIN_ROOT}/scripts/check-direct-to-main.mjs`
+- Builder diff check: `node ${CLAUDE_PLUGIN_ROOT}/scripts/check-builder-diff.mjs --worktree <worktree> --branch <branch> --start <start commit>`
+- Cleanup: `pwsh -NoProfile -File ${CLAUDE_PLUGIN_ROOT}/scripts/cleanup-worktrees.ps1`
+
+If this session has no shell on the builder's machine, say so in the first line
+and stop. Do not hand the owner commands to carry.
+
+## 0. Before the run
+
+1. Read `wyatt.settings.json`. If `wyatt` is `"1"`, the project must migrate to
+   version 2 before its next dispatch: run the Wyatt start skill's migration step,
+   which is a setup pull request the owner merges. Until then, stop. A run already
+   started with the version 1 launcher may be finished with it (correction,
+   question) and landed; nothing new is dispatched.
+2. **Sensitive areas.** List the files the run will touch. If any match a
+   `sensitive_areas` entry, ask that entry's `question`, word for word, once, with
+   the pop-up question tool if you have it. Record the answer and the date for this
+   run. A yes covers this run and its chain of briefs only. If sensitive work shows
+   up later in the run, or the work becomes riskier than what was agreed, ask again.
+3. **Big proposal?** A plan for a new project or version, a data model or
+   architecture change, work that will become three or more briefs, or anything you
+   judge complex enough to need more thought. Check again partway through: it is
+   big once separate briefs add up to three. If so:
+   1. Flag it to the owner first, in two or three sentences: that it is big and why.
+   2. Write the proposal to a file outside the repository.
+   3. Send it with the `second-opinion-command` block twice, each a fresh session:
+      once as `--role second-opinion` with `second-opinion-prompt`, once as
+      `--role red-team` with `red-team-prompt`.
+   4. Show the owner the proposal and both answers side by side, with what you
+      changed and what you disagree with.
+   5. Record the outcome in the decision record. This step cannot be skipped. If the
+      reviewer cannot be reached, wait, or log the owner's explicit decision to go
+      ahead without it.
+
+## 1. Write the brief
+
+1. `git fetch` and note main's commit.
+2. Copy `${CLAUDE_PLUGIN_ROOT}/templates/brief.md` to the briefs folder as the next
+   unused number. List the folder and open pull requests first; treat untracked
+   brief files as taken.
+3. Fill every section. Tier and effort each get their own field. Every fact about
+   the code gets `file:line`, read today.
+4. Go through the nine checks in rulebook section 5.
+5. Run the brief checker. Fix every FAIL. Read every warning.
+6. Get the brief onto main: run the direct-to-main check, then commit and push it
+   straight to main if it passes; otherwise open a pull request. If main is
+   protected and refuses the push, open a pull request for the brief and merge it
+   through the gate in section 6. Do not ask for the protection to be lifted.
+
+## 2. Dispatch
+
+1. Confirm the brief is on main after a fetch.
+2. Run `git status` in the main checkout. Sort out anything unresolved first.
+3. Prepare the worktree, from PowerShell, with values from the settings:
+   ```powershell
+   $ErrorActionPreference = 'Stop'
+   git -C '<repo_root>' fetch <remote>
+   if ($LASTEXITCODE) { throw 'fetch failed' }
+   git -C '<repo_root>' worktree add --lock --reason "wyatt run" --no-track '<repo_root>\<worktrees>\<name>' -b <branch_prefix><name> refs/remotes/<remote>/<main_branch>
+   if ($LASTEXITCODE) { throw 'worktree add failed' }
+   Push-Location -LiteralPath '<repo_root>\<worktrees>\<name>'
+   <install command>
+   if ($LASTEXITCODE) { throw 'install failed' }
+   git status --short -uall
+   git rev-parse HEAD
+   Pop-Location
+   ```
+   Stop at the first failure and tell the owner; do not dispatch into a half-made
+   worktree. Write down the branch name and the full commit `git rev-parse HEAD`
+   prints: that is the run's **start commit**, and review compares against both.
+   `--lock` marks the worktree as owned by a run, so the cleanup script and git
+   itself refuse to remove it. Unlock it only after the work has merged or the run
+   is abandoned.
+   `--no-track` keeps the new branch from tracking main, so a bare `git push`
+   from it can never land on main. `git status --short` must print nothing after
+   the install. If it shows a file, such as a lockfile the install wrote, fix the
+   setup on main first; do not hand the builder a worktree that already has
+   changes.
+4. Write the `dispatch-prompt` block, filled in, to a prompt file outside the
+   worktree.
+5. Run the `dispatch-command` block with the brief's tier and effort, and the start
+   commit you wrote down. The launcher picks the model from `builder.models`. Run it
+   in the background if your tool allows, and leave the worktree alone until it
+   returns.
+6. Keep the run id from the `wyatt-run:` line. Read the `outcome:` line and the
+   report at the `result:` path. If the launcher refuses, it says why in one line:
+   usually an agent that has not proved its sandbox on this machine (run the check
+   it names) or a worktree that is not locked or not clean. Never work around a
+   refusal.
+
+## 3. Review
+
+In this order, against the brief:
+
+1. The brief again.
+2. The report against the worktree: run the builder diff check with the branch
+   and the full start commit you wrote down. Anything it marks blocking (a builder commit, anything staged, a change
+   to a read-only or forbidden path or to the files that steer agents) stops the
+   review: report it to the owner. Compare its file list with the headings the
+   builder claims, and read every new file in full. Check that each new or changed file ends with a
+   newline and has no byte order mark; builders often miss both.
+3. The whole diff.
+4. The tests, on their own. For each: what change would make it fail? Prove the
+   important ones by breaking the code, watching the test fail, and restoring it.
+5. The report itself. No single final verdict line (outcome `no-verdict`) means
+   ask, with the `question-command` and `question-prompt` blocks; do not re-run.
+6. Run the checks yourself with the `verify-command` block, every time. It runs the
+   verify command inside the builder's sandbox, never with your own rights. Only
+   outcome `completed` counts. Its `content:` id must equal the last build's or
+   correction's, unless you made your own fixes since (list them for the write-up).
+   If it does not, or the outcome is `changed-files`, stop and look.
+
+If the change produces something a person sees, look at it. List what no test
+covers for the owner.
+
+Mark each finding **blocking** or **note**.
+
+## 4. Correct
+
+- Small, exact, in scope: fix it yourself after the builder's turn has ended, and
+  record it for the write-up.
+- Needs implementation or judgement: send it back to the same session with the
+  `correction-command` and `correction-prompt` blocks, at most five exact items,
+  nothing in a sensitive area. More than that, or reasoning needed: a new brief.
+- Then review again from step 3, including a new verify run: your own fixes change
+  the content id too.
+
+## 5. Land
+
+1. Stage files by name, only what was reviewed. Never `git add -A`. Then run
+   `git write-tree` in the worktree: it must print the verify run's `content:` id.
+   If it does not, something unreviewed is in the worktree or something reviewed
+   is left out. A file that should not land is deleted from the worktree, and the
+   verify runs again.
+2. Commit in the worktree, then push the branch by name:
+   `git push -u <remote> <branch>`.
+3. Open the pull request with `${CLAUDE_PLUGIN_ROOT}/templates/pr-writeup.md`. The
+   write-up is the whole review. Include the `merge_deploys` sentence and the
+   sensitive-area status. No closing keywords.
+
+## 6. Merge gate
+
+Read the actual check results; never infer them:
+
+```
+gh pr checks <number> --json name,bucket
+```
+
+Every name in `checks.expected` must appear with bucket `pass`. A name that is
+missing, pending or skipped is a stop, the same as a failure.
+
+Right after a pull request opens, `gh` can print "no checks reported" because the
+checks have not started yet. Wait a minute and read again. A check still missing
+after ten minutes is a stop. If main has moved,
+update the branch, push, and wait for the checks again.
+
+Before the merge question or merge in a sensitive area, red-team the branch's work
+with the `sensitive-red-team-command` and `sensitive-red-team-prompt` blocks, as section 4 of
+`templates/dispatch.md` describes, and put the answer in the write-up with the run
+id and the commit it covers. Run verify on the committed branch tip first whenever
+the branch changed since the last verify; the launcher refuses a red team of
+content the newest verify did not pass. If the branch changes after the red team,
+verify and red-team the new commit again. The launcher refuses a reviewer from the
+builder's company; a fresh session from your own company is allowed. If no such
+reviewer is set up, the merge waits, or the owner waives the red team for this one
+diff and the write-up says so.
+
+**Owner sign-off.** If the change alters anything people see or use (a screen,
+wording, an email, a flow, a default, behaviour another system relies on), show the
+owner the real thing: a screenshot, a preview link or the actual output, with one
+plain sentence on what changed. Ask once, with the pop-up question tool if you have
+it. Record the answer with the full commit it covers. Sign-off covers that commit
+only: if the branch changes after it, ask again. The one exception is a later change
+nobody can see or use (tests, comments); say so in the write-up and name the two
+commits.
+
+Then confirm all nine conditions in rulebook section 10, including: no
+`owner_only_merge_paths` touched, no sensitive area without this run's yes, not
+inside a `no_deploy_windows` entry, and the owner's sign-off for this commit when
+people see or use the change.
+
+- All hold: merge the exact commit you reviewed, so a push after review cannot slip
+  in: `gh pr merge <number> --merge --match-head-commit <reviewed commit>`.
+- Any fails: stop. Tell the owner which condition failed, in the first line.
+
+## 7. After the merge
+
+1. `git fetch`, confirm the merge commit is on main.
+2. Run the verify command on main from a clean output folder. Main is reviewed
+   code, so run it directly, not through the launcher.
+3. Tell the owner in one line.
+4. When the deploy has succeeded, close each related issue by hand, naming the pull
+   request.
+5. For each brief that depends on this one: compare it with main and re-run the
+   brief checker. Still right: dispatch it. Mechanical fix: fix it, add
+   `**Revised after PR <n> merged (<date>):**` under its provenance line, land it,
+   then dispatch. New decision needed: ask the owner.
+6. Unlock the worktree: `git worktree unlock <worktree>`. Run the cleanup script as a dry run,
+   read the plan, then run it with `-Execute`.
+   It also deletes merged branches on the remote, so the plan lists those too.
+   A merged, unlocked, clean worktree and its branch go in one pass. Anything the
+   plan keeps is listed with the reason; a branch merged by fast-forward or squash
+   stays until you remove it by hand.
+
+## When a rule has to bend
+
+Only on the owner's word. The pull request says which rule, why, and on whose
+authority. If you wrote the code yourself because the builder could not be
+reached, say plainly that you wrote it, not the builder, and which independent
+reviews read it, if any.
