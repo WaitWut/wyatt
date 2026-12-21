@@ -6,7 +6,9 @@ message. The self-check test fails if any block between the `copy-only` markers
 appears anywhere else in the kit.
 
 Fill each `{placeholder}` from the brief or from `wyatt.settings.json`. Leave
-nothing else changed. A placeholder for a list that is empty in the settings
+nothing else changed. `{repo_root}` is the one exception: it is the main
+checkout's full path, the folder above `git rev-parse --path-format=absolute
+--git-common-dir`, and the settings never hold it. A placeholder for a list that is empty in the settings
 becomes `none`. Values such as `{effort}` and `{model}` contain no quotes, so they
 go inside the quotes around them as they are.
 

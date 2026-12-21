@@ -13,9 +13,15 @@ root. `**` means "this folder and everything under it".
 | Field | What it is |
 |---|---|
 | `name` | The project's name, used in messages to the owner. |
-| `repo_root` | Full path to the main checkout on the machine where the builder runs. |
 | `main_branch` | The branch that counts as main. Usually `main`. |
 | `remote` | The git remote to fetch from and push to. Usually `origin`. |
+
+The settings never hold the path to the main checkout, because the file is
+committed and that path differs on every computer. Wyatt finds it from git: it is
+the folder above `git rev-parse --path-format=absolute --git-common-dir`, which is
+the same from the main checkout and from any of its worktrees. Settings from an
+older Wyatt may still have `project.repo_root`. Nothing reads it, so it can be
+removed.
 
 ## paths
 
@@ -124,8 +130,12 @@ merge waits or the owner waives the red team in writing.
 
 ## The machine file
 
-Not part of `wyatt.settings.json` and never committed: `%LOCALAPPDATA%/wyatt/machine.json`
-on Windows. It says where each agent is installed on this computer. Example:
+Not part of `wyatt.settings.json` and never committed: `machine.json` in Wyatt's
+home folder on this computer, which is `%LOCALAPPDATA%/wyatt` on Windows. It says
+where each agent is installed on this computer. If the environment variable
+`WYATT_HOME` is set, the home folder is that folder instead, with its own machine
+file and sandbox proofs. Use this to try Wyatt without touching a working setup.
+`node <wyatt>/scripts/invoke-agent.mjs home` prints the folder in use. Example:
 
 ```json
 { "agents": {

@@ -76,7 +76,9 @@ and stop. Do not hand the owner commands to carry.
 
 1. Confirm the brief is on main after a fetch.
 2. Run `git status` in the main checkout. Sort out anything unresolved first.
-3. Prepare the worktree, from PowerShell, with values from the settings:
+3. Prepare the worktree, from PowerShell, with values from the settings.
+   `<repo_root>` is the main checkout's full path: the folder above
+   `git rev-parse --path-format=absolute --git-common-dir`.
    ```powershell
    $ErrorActionPreference = 'Stop'
    git -C '<repo_root>' fetch <remote>

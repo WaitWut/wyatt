@@ -26,9 +26,10 @@ Look for `wyatt.settings.json` in the current folder or a folder above it.
 
 1. `wyatt.settings.json`. Say so in the first line of your report if it fails to
    parse, if a field in `${CLAUDE_PLUGIN_ROOT}/templates/wyatt.settings.json` is
-   missing from it, or if `project.repo_root` is not this checkout (compare with
-   `git rev-parse --show-toplevel`). A wrong `repo_root` puts worktrees in another
-   folder: fix it before any dispatch.
+   missing from it. The main checkout's path is never in the settings: it is the
+   folder above `git rev-parse --path-format=absolute --git-common-dir`. Settings
+   from an older Wyatt may still hold `project.repo_root`; nothing reads it, so
+   offer to remove it as in "Checking an existing setup".
 2. `AGENTS.md` (hard rules and open questions) and `CLAUDE.md`.
 3. The state of play named in `paths.state_of_play`. Nothing else may claim to be
    current. If you cannot reach it, say so rather than trusting an older document.
@@ -45,8 +46,9 @@ Look for `wyatt.settings.json` in the current folder or a folder above it.
 One cheap call each, early:
 
 - **A shell on the builder's machine?** Run `git --version` and `node --version`,
-  and check that the machine file (`%LOCALAPPDATA%/wyatt/machine.json` on Windows)
-  names each agent the settings use and that its command exists. Without it you
+  and run `node ${CLAUDE_PLUGIN_ROOT}/scripts/invoke-agent.mjs home`, which prints
+  the machine file the launcher uses. Read that file, never one at another path,
+  and check that it names each agent the settings use and that its command exists. Without it you
   cannot dispatch. Say so in the first line of your report, and do not offer a
   paste-it-yourself fallback.
 - **Sandbox proved?** The launcher refuses any agent whose sandbox has not passed
@@ -75,8 +77,10 @@ Never report a state you have not checked.
 ## Setting up a project
 
 Use this for a new, empty repository and for an existing project alike. Every
-file is copied without overwriting. If a file already exists, show the owner a
-diff of what Wyatt would change and ask.
+file is copied without overwriting. If a file already exists, show the owner the
+actual diff of what Wyatt would change, as a diff and not a description, and ask
+before writing it. "Go with your recommendations" approves the answers to the
+questions, not a change to an existing file nobody has seen.
 
 ### First, check the tools
 
@@ -93,8 +97,8 @@ A project set up by an older Wyatt, or cloned to a new folder, can be out of dat
 Compare it with the current templates and show the owner one diff per file, asking
 before any change:
 
-- `wyatt.settings.json`: fields the template has and the project lacks, and
-  `project.repo_root` against this checkout.
+- `wyatt.settings.json`: fields the template has and the project lacks, and an
+  old `project.repo_root`, which is no longer used and should go.
 - `AGENTS.md`: rules under "For the builder" and "Engineering basics" in the
   template that the project lacks.
 - The lockfile and install command, as in "Also" below.
@@ -137,7 +141,7 @@ From `${CLAUDE_PLUGIN_ROOT}/templates/`:
 |---|---|
 | `wyatt.settings.json` | `wyatt.settings.json`. Keep the shape and replace every value: the template describes an invented shop. Leave the owner's fields empty until they answer. |
 | `AGENTS.md` | `AGENTS.md` (existing: merge the hard rules in, ask the owner about each conflict) |
-| `CLAUDE.md` | `CLAUDE.md` (existing: add the import line and the Wyatt section at the top) |
+| `CLAUDE.md` | `CLAUDE.md` (existing: add the import line and the Wyatt section at the top, and keep everything the owner wrote below it. Do not move or delete the owner's notes; if one belongs in `AGENTS.md`, propose that as its own diff) |
 | `claude-settings.json` | `.claude/settings.json` (existing: merge the two keys in). If the owner installed Wyatt from a folder on this computer at `project` scope, replace the `source` with `{ "source": "directory", "path": "<that folder>" }`, and tell the owner the path will be committed. At `local` or user scope, keep the GitHub source: a personal path in a committed file breaks the offer for everyone else. |
 
 Also:
@@ -160,7 +164,8 @@ Also:
 
 Read the repository and fill what it already answers, then show the owner:
 
-- `project`: name, the full path of this checkout, main branch, remote.
+- `project`: name, main branch, remote. Never the path of this checkout: the file
+  is committed, and the path differs on every computer.
 - `commands`: install, format and verify, from `package.json` scripts, a Makefile
   or the project's README. If there is no single verify command, propose one that
   runs every check, and say so. If there is no formatter, add a script that only
@@ -177,15 +182,18 @@ Read the repository and fill what it already answers, then show the owner:
 - `paths.state_of_play`: the project board if there is one. A new project with no
   board uses "Open pull requests and issues on GitHub".
 - The machine file, outside the repository and never committed (see the settings
-  reference). For Codex: `command` is where it is installed (`%APPDATA%/npm/codex.cmd` for a global
+  reference). Its location is what `invoke-agent.mjs home` prints. If it does not
+  exist, create it there from scratch; never copy one from another location. For Codex: `command` is where it is installed (`%APPDATA%/npm/codex.cmd` for a global
   npm install), and `windows_sandbox` must be `elevated` to build. Read the
   `sandbox` line under `[windows]` in the owner's `%USERPROFILE%/.codex/config.toml`,
   that one line only: if it says `unelevated`, tell the owner that building needs
   `elevated` and what that sets up on Windows.
 - Then prove the sandbox: `node ${CLAUDE_PLUGIN_ROOT}/scripts/invoke-agent.mjs check
   --agent codex --model <the cheapest listed model>`. It runs four short real
-  sessions. It must end with `outcome: passed`. If it fails, show the owner the
-  failing lines; no agent takes a role until it passes.
+  sessions. Tell the owner before it starts, in one line: a short safety check of
+  each AI on this computer, using its cheapest model for a few short sessions.
+  It must end with `outcome: passed`. If it fails, show the owner the failing
+  lines; no agent takes a role until it passes.
 
 ### What only the owner can answer
 
@@ -198,10 +206,13 @@ Ask these once, together, each with your recommendation:
 2. **Always the owner's to merge.** Any paths, such as legal pages.
 3. **What a merge deploys.** One sentence for `merge_deploys`.
 4. **No-deploy windows.** Any times the live system must not change.
-5. **Models.** Which model identifier fills each tier, and which ones give the
-   second opinion and the red team. Those two must come from a company other than
-   yours (the lead's). Look up the current models rather than relying on memory,
-   and recommend: `node ${CLAUDE_PLUGIN_ROOT}/scripts/invoke-agent.mjs models --agent codex`
+5. **Models.** Ask this as one plain question first: "Use the recommended models?"
+   Then show the recommendation as a short list for anyone who wants to choose,
+   without the words tier, red team or second opinion unless you explain them in
+   the same line. Underneath, the owner is choosing which model identifier fills
+   each tier, and which ones give the second opinion and the red team. Those two
+   must come from a company other than yours (the lead's). Look up the current
+   models rather than relying on memory, and recommend: `node ${CLAUDE_PLUGIN_ROOT}/scripts/invoke-agent.mjs models --agent codex`
    lists them from the machine file alone, before any settings exist. Use the
    `slug` of each entry whose `visibility` is `list`. Effort is chosen per brief, so
    a tier has a model and no effort of its own.
@@ -220,7 +231,11 @@ Ask these once, together, each with your recommendation:
 
 ### Landing the setup
 
-Put the setup on a branch and open a pull request with the PR write-up template.
+Put the setup on a branch named `wyatt/setup` and open a pull request with the PR
+write-up template. Once the branch is pushed, switch the main checkout back to the
+main branch, so the owner is never left working on the setup branch.
 The owner merges this one, because it sets the rules the merge gate will follow.
 If the owner tells you to merge it, do so only once every expected check is present
-and passed. After it merges, run step 1 again.
+and passed. After it merges, run step 1 again, then delete `wyatt/setup` locally and
+on the remote once GitHub shows the pull request as merged. The cleanup script
+keeps a branch merged by squash or fast-forward, so it would otherwise stay.

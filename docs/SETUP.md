@@ -89,10 +89,12 @@ claude plugin marketplace add 'C:\path\to\wyatt' --scope local
 claude plugin install wyatt@wyatt --scope local
 ```
 
-If the first command says the marketplace is "already on disk", it was added
-before; carry on with the second. `claude plugin list` shows the folder each
-install reads from. It can show one entry per app and version, and does not say
-which app each belongs to.
+There is one `wyatt` marketplace per computer, whatever the scope. Adding it again
+from another place, such as a folder after GitHub, points it at the new place for
+every app that installed Wyatt from it, and the command says so. To go back, add
+the previous source again. `claude plugin list` shows the folder each install reads
+from. It can show one entry per app and version, and does not say which app each
+belongs to.
 
 After installing, start a new Claude Code session in your app's folder so the Wyatt
 skills load.
@@ -109,16 +111,20 @@ starting a session. In the terminal, `cd` into the folder and run `claude`.
 
 1. Create an empty repository (repo) on GitHub and clone it to your computer. A repo
    is the folder GitHub keeps your code and its history in.
-2. Add one automated check, even a trivial one. The merge gate cannot pass without
-   a check to read. If you are not sure how, ask Wyatt during setup: it writes the
-   check itself, shows you what it runs, and you merge that one yourself.
-3. In Claude Code, type: **Start a Wyatt session.**
-4. Wyatt checks your tools, sees there is no `wyatt.settings.json` and offers to set
-   your app up. Say yes.
+2. In Claude Code, type: **Start a Wyatt session.**
+3. Wyatt sees there is no `wyatt.settings.json` and offers to set your app up. Say
+   yes.
+4. Wyatt checks your tools and tells you what is missing.
 5. Answer its questions: what the app is, which areas are risky to change, what a
-   merge deploys, and which AI models to use. It recommends an answer for each.
-6. Say yes to the setup: Wyatt shows the files it wants to add; read the summary
+   merge deploys, and whether to use the AI models it recommends. It recommends an
+   answer for each.
+6. Wyatt runs a short safety check of each AI on your computer: a few short
+   sessions on the cheapest model, which must pass before any AI touches your code.
+7. Say yes to the setup: Wyatt shows the files it wants to add; read the summary
    and merge it. This is the one time you merge something yourself.
+
+A brand-new app has no automated check yet, and the merge gate cannot pass
+without one. Wyatt adds a small one to the setup and shows you what it runs.
 
 If your main branch is protected so that nothing reaches it without a pull request,
 briefs go through a pull request too. Wyatt handles that; expect one small extra
@@ -128,13 +134,15 @@ pull request per brief.
 
 1. Make sure your main branch is clean and up to date.
 2. In Claude Code, type: **Start a Wyatt session.**
-3. Wyatt checks your tools, sees there is no `wyatt.settings.json` and offers setup.
-   Say yes.
-4. It reads your code to fill in test commands and automated checks, and never
-   overwrites a file. Where you already have an `AGENTS.md` or `CLAUDE.md`, it shows
-   you what it would add and asks about anything that conflicts.
-5. Answer the same questions as for a brand-new app.
-6. Say yes to the setup: read the summary and merge it yourself.
+3. Wyatt sees there is no `wyatt.settings.json` and offers setup. Say yes.
+4. Wyatt checks your tools and tells you what is missing.
+5. It reads your code to fill in test commands and automated checks. It never
+   changes a file you already have without showing you the change first. Where you
+   already have an `AGENTS.md` or `CLAUDE.md`, it shows you the exact lines it
+   would add, keeps what you wrote, and asks about anything that conflicts.
+6. Answer the same questions as for a brand-new app. Wyatt runs the same safety
+   check.
+7. Say yes to the setup: read the summary and merge it yourself.
 
 If your app already keeps briefs in another folder, keep them there and point
 `paths.briefs` at it. Do not move old briefs; their history matters.
@@ -153,7 +161,8 @@ merged or when it needs you.
   your local setup, so Wyatt cannot run there. Start the thread on your own computer
   instead. See [platforms](platforms.md#cloud-sessions-and-claude-projects).
 - **"Codex not found."** Set `command` for codex in the machine file
-  (`%LOCALAPPDATA%/wyatt/machine.json`) to where npm installed it. On Windows that
+  (`%LOCALAPPDATA%/wyatt/machine.json`; `node <wyatt>/scripts/invoke-agent.mjs home`
+  prints where it is) to where npm installed it. On Windows that
   is usually `%APPDATA%/npm/codex.cmd`.
 - **"has no current sandbox proof" or "last sandbox check ... failed."** Wyatt starts no agent until its sandbox has
   passed the check on your computer, and checks again after each Codex update. Ask

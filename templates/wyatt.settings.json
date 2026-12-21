@@ -2,7 +2,6 @@
   "wyatt": "2",
   "project": {
     "name": "Example Shop",
-    "repo_root": "D:/code/example-shop",
     "main_branch": "main",
     "remote": "origin"
   },

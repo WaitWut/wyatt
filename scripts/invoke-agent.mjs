@@ -13,6 +13,7 @@
 //   node invoke-agent.mjs review  --role second-opinion|red-team|third-opinion --commit <sha> --prompt-file <file> [--input <file>]...
 //   node invoke-agent.mjs review  --role red-team --builder-run <run id> --commit <branch tip> --prompt-file <file>
 //   node invoke-agent.mjs models  [--agent <name>]
+//   node invoke-agent.mjs home
 //
 // What it prints on standard output is its own: `wyatt-run: <id>`, `outcome: <word>`,
 // `content: <tree id>` and paths. The agent's output goes to files in the run folder,
@@ -60,7 +61,7 @@ import * as claude from "./agents/claude.mjs";
 import * as codex from "./agents/codex.mjs";
 import { agentEnv } from "./lib/agent-env.mjs";
 import { LEAD_COMPANY, companyOf } from "./lib/companies.mjs";
-import { ensureDir, homePath, loadMachine, readJson, writeJson } from "./lib/home.mjs";
+import { ensureDir, homePath, loadMachine, machineFile, readJson, writeJson, wyattHome } from "./lib/home.mjs";
 import { loadTrustedSettings } from "./lib/settings.mjs";
 
 const ADAPTERS = { codex, claude, antigravity };
@@ -1533,6 +1534,15 @@ async function checkNoTools(agent, opts) {
   return proof.passed ? 0 : 1;
 }
 
+// ---------------------------------------------------------------- home
+
+/** Where this computer's machine file and proofs are, so the lead never guesses. */
+function cmdHome() {
+  say(`home: ${wyattHome()}`);
+  say(`machine: ${machineFile()}${existsSync(machineFile()) ? "" : " (missing)"}`);
+  return 0;
+}
+
 // ---------------------------------------------------------------- entry
 
 const COMMANDS = {
@@ -1543,6 +1553,7 @@ const COMMANDS = {
   verify: cmdVerify,
   models: cmdModels,
   check: cmdCheck,
+  home: cmdHome,
 };
 
 async function main(argv) {

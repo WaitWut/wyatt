@@ -21,8 +21,9 @@ templates and a few scripts.
   reviewer from a different company than the lead tries to break the plan. If it is
   too big or tangled, Wyatt says it needs more thought before anyone writes code.
 - **The cheapest model that can do the job.** Routine work goes to a cheaper model,
-  and the expensive one is saved for work that needs it. The defaults are set up for
-  you. Power users can change which model does each kind of job.
+  and the expensive one is saved for work that needs it. Wyatt recommends a model
+  for each kind of job during setup, and you can just say yes. Power users can
+  change which model does each kind of job.
 - **You make the calls that matter.** How your app looks, feels and behaves stays
   yours. When nothing written down settles a question, Wyatt stops and asks instead
   of guessing.

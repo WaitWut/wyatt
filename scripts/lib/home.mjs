@@ -4,7 +4,7 @@
 //
 //   Windows: %LOCALAPPDATA%\wyatt
 //   Elsewhere: ~/.local/share/wyatt
-//   Tests: WYATT_HOME
+//   Set WYATT_HOME to use another folder (tests, or a trial beside a working setup)
 //
 // The machine file (machine.json) holds what differs between computers and must never
 // be committed: where each agent's command line tool is installed and which sandbox it

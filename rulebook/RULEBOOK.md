@@ -612,6 +612,15 @@ that relies on it. Nobody appends to a shared plan document.
 - **Why:** every parallel piece of work collided in the same section of the shared
   plan, once per brief.
 
+When a decision settles an open question in `AGENTS.md`, take the question off
+that list in the pull request for the work that relies on the decision. If no pull
+request comes with it, open one for `AGENTS.md` straight away and do not leave it
+for the owner to ask for.
+
+- **Why:** in a dry run the owner settled the wording of a greeting, the decision
+  was recorded, and `AGENTS.md` still listed the wording as an open question the
+  agents had to stop on.
+
 ### Asking the owner
 
 - Ask a real decision once, with a recommendation. Check cheap questions in the code
