@@ -1,0 +1,104 @@
+# Installing Wyatt for someone
+
+You are Claude. The owner asked you to install Wyatt, usually by saying "Install
+Wyatt from" and a link. The plugin is already on this computer: this file is part of
+it. Carry on in this same session, without waiting for a reload.
+
+The Wyatt folder is the one two levels above this file. When a Wyatt file says
+`${CLAUDE_PLUGIN_ROOT}`, use that folder's full path. If a command needs `claude`
+and it is not on PATH (the desktop app alone does not put it there), use the program
+at the path in the `CLAUDE_CODE_EXECPATH` environment variable.
+
+## 1. Check the tools
+
+Wyatt runs on Windows 10 or 11, on the owner's own computer. If this session is
+anywhere else, say so and stop.
+
+Run each check. Change nothing yet.
+
+| Tool | Check | Good answer | What it is for |
+|---|---|---|---|
+| Git | `git --version` | 2.40 or higher | keeps the history of the code |
+| Node.js | `node --version` | v20 or higher | runs Wyatt's scripts |
+| PowerShell 7 | `pwsh --version` | 7.x | runs the builder's commands |
+| GitHub tool | `gh auth status` | signed in | opens and merges changes on GitHub |
+| Codex | `codex --version`, `codex login status` | a version, signed in | builds the code |
+| Claude Code command | `claude --version` | a version | runs a separate reviewer for sensitive work |
+
+If `pwsh` comes from a `WindowsApps` folder, it is the Microsoft Store version.
+Codex's sandbox cannot start that one, so treat PowerShell 7 as missing.
+
+## 2. Ask once
+
+Tell the owner in a few plain lines what is there and what is missing. Then ask one
+question that covers all of these, naming each one:
+
+- installing each missing tool, by name, which accepts that tool's license terms
+- turning on automatic updates for Wyatt, which are off by default for plugins
+
+Say that Windows may show its own permission window for some tools, and that they
+will sign in to GitHub and Codex themselves. Wait for a clear yes. If they say yes to
+only some of it, do only that. If nothing is missing, ask only about updates.
+
+## 3. Install what is missing
+
+Install only what is missing or too old, one at a time, in this order:
+
+```powershell
+winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
+winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-package-agreements --accept-source-agreements
+winget install --id Microsoft.PowerShell -e --source winget -v 7.6.11.0 --installer-type wix --accept-package-agreements --accept-source-agreements
+winget install --id GitHub.cli -e --source winget --accept-package-agreements --accept-source-agreements
+npm install -g @openai/codex
+npm install -g @anthropic-ai/claude-code
+```
+
+- **Keep the version on the PowerShell line.** Version 7.7 and later install the
+  kind Codex's sandbox cannot start. If 7.6.11.0 is gone, use the newest 7.6 that
+  `winget show` offers with `--installer-type wix`.
+- **This session does not see new tools by itself.** Start each PowerShell command
+  after an install with:
+  ```powershell
+  $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+  ```
+- **If the Store version of PowerShell is also there,** it can still come first.
+  Set `shell_dir` for codex to `C:\Program Files\PowerShell\7` when you write the
+  machine file during setup.
+- **If winget is missing or an install fails,** give the owner that tool's download
+  page and wait: git-scm.com, nodejs.org, cli.github.com, or the PowerShell 7.6
+  `.msi` at github.com/PowerShell/PowerShell/releases. Never look for another source.
+
+Run every check from step 1 again. An installer that said it worked is not proof.
+
+## 4. Sign in
+
+Only the owner signs in. Never ask for a password, a key or a token.
+
+- **GitHub:** run `gh auth login --hostname github.com --git-protocol https --web` in
+  the background. It prints a one-time code and a web address. Give the owner both.
+  When they have finished, run `gh auth setup-git`.
+- **Codex:** run `codex login` in the background. It opens the browser for them.
+
+If either cannot run in the background, ask the owner to run it in a PowerShell
+window. Check with `gh auth status` and `codex login status`.
+
+## 5. Turn on updates
+
+Only if they said yes. In the user settings file, `settings.json` in
+`%USERPROFILE%\.claude` (or in the folder `CLAUDE_CONFIG_DIR` names), add
+`"autoUpdate": true` to the existing `wyatt` entry under `extraKnownMarketplaces`,
+beside `source`. Change nothing else in the file. If that entry is not there, tell
+the owner to turn updates on in `/plugin`, under Marketplaces.
+
+## 6. Go straight into setup
+
+Read `SKILL.md`, next to this file, and follow it now.
+
+- **This folder is their app's code:** go to "Setting up a project". Asking you to
+  install Wyatt is the yes to begin. The tool check is already done.
+- **It is not, or you are not sure:** do not set Wyatt up here. Tell the owner Wyatt
+  is installed. The last step is to open their app's folder in a new Claude Code
+  session and type **Start a Wyatt session**. If they have no app yet, offer to help
+  create an empty GitHub repository first.
+
+In any later session Wyatt loads by itself.

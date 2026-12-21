@@ -8,6 +8,12 @@ start with the same steps.
 
 ## Quick path
 
+Open your app's folder in Claude Code and say: **Install Wyatt from
+https://github.com/WaitWut/wyatt**. Claude does steps 1 to 3 below with you and goes
+straight into setup.
+
+By hand, the same thing is:
+
 1. Install and check the tools, then install the Wyatt plugin (steps 1 to 3 below).
 2. Open your app's code in Claude Code and type: **Start a Wyatt session.**
 3. Say yes to the setup: Wyatt shows the files it wants to add; read the summary
@@ -23,9 +29,12 @@ On the Windows computer where the work will happen, install:
 
 1. **Git for Windows** from git-scm.com. Keep the default options.
 2. **Node.js** 20 or newer from nodejs.org.
-3. **PowerShell 7**, from the Microsoft Store or from the PowerShell releases page
-   on GitHub. If a builder run later fails because Codex cannot start PowerShell,
-   see "If Codex cannot start PowerShell" below.
+3. **PowerShell 7.6**. Version 7.7 and the Microsoft Store version are a kind that
+   Codex's sandbox cannot start, so install 7.6 with this command:
+   ```powershell
+   winget install --id Microsoft.PowerShell -e --source winget -v 7.6.11.0 --installer-type wix
+   ```
+   Or download the 7.6 `.msi` from the PowerShell releases page on GitHub.
 4. **The GitHub command line tool** from cli.github.com. Then, in PowerShell:
    ```powershell
    gh auth login

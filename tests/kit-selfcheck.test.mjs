@@ -295,3 +295,18 @@ test("a builder or reviewer started by the launcher is told it is not the lead (
   assert.match(read("templates/CLAUDE.md"), /If the environment variable `WYATT_ROLE` is set[\s\S]*not as the lead/);
   assert.match(read("scripts/invoke-agent.mjs"), /WYATT_ROLE: role/);
 });
+
+test("the one-sentence install leads from the README to steps that exist and ask first (fails if the file moves, the command changes or the question is dropped)", () => {
+  const readme = read("README.md");
+  const steps = "skills/wyatt-start/install.md";
+  assert.ok(existsSync(path.join(root, steps)), `${steps} is missing`);
+  assert.ok(readme.includes(steps), `README.md does not point at ${steps}`);
+  const { name, plugins } = JSON.parse(read(".claude-plugin/marketplace.json"));
+  const { repository } = JSON.parse(read(".claude-plugin/plugin.json"));
+  assert.ok(readme.includes(`claude plugin install ${plugins[0].name} --marketplace ${repository}`), "README.md lost the install command");
+  assert.ok(readme.includes(`\`${plugins[0].name}@${name}\``), "README.md names the wrong plugin id");
+  const install = read(steps);
+  assert.match(install, /Wait for a clear yes/);
+  assert.match(install, /Never ask for a password, a key or a token/);
+  assert.match(install, /Microsoft\.PowerShell .*-v 7\.6\.\d+\.0 --installer-type wix/);
+});

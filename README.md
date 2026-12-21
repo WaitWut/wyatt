@@ -102,29 +102,47 @@ Projects is in beta, so details may change.
   on a Claude plan that includes it.
 - The [Codex](https://github.com/openai/codex) command line tool, signed in with
   your OpenAI or ChatGPT account.
-- Git for Windows, Node.js 20 or newer, and PowerShell 7.
+- Git for Windows, Node.js 20 or newer, and PowerShell 7.6.
 - The GitHub command line tool (`gh`), signed in.
 - Your app's code in a repository (repo) on GitHub, with at least one automated
   check that runs on pull requests. A repo is the folder GitHub keeps your code and
   its history in.
 
-Wyatt checks these when you start and tells you what's missing.
+Wyatt checks these when you start and offers to install what's missing.
 
 ## How to start
 
-The full guide is [docs/SETUP.md](docs/SETUP.md), for brand-new and existing apps.
-In short:
+In Claude Code, open your app's folder and say:
 
-1. **Install Wyatt.** In Claude Code, type:
+> Install Wyatt from https://github.com/WaitWut/wyatt
+
+Claude installs the plugin, checks your tools, offers to install any that are
+missing, and starts setting Wyatt up on your app. You say yes, sign in to GitHub and
+Codex, answer a few questions about your app, and merge the setup. That is the one
+time you merge something yourself. After that, just say what you want.
+
+**The steps Claude follows:**
+
+1. If `git --version` fails, ask the owner before installing Git with
+   `winget install --id Git.Git -e --source winget`.
+2. Run this in the shell. If `claude` is not found, use the program at the path in
+   the `CLAUDE_CODE_EXECPATH` environment variable instead.
    ```
-   /plugin marketplace add WaitWut/wyatt
-   /plugin install wyatt@wyatt
+   claude plugin install wyatt --marketplace https://github.com/WaitWut/wyatt
    ```
-2. **Start Wyatt.** Open your app's code in Claude Code and type: **Start a Wyatt
-   session.** Wyatt checks your tools and asks a few questions about your app.
-3. **Say yes to the setup.** Wyatt shows the files it wants to add. Read the summary
-   and merge it. This is the one time you merge something yourself. After that, just
-   say what you want.
+3. Run `claude plugin list --json` and find `installPath` for `wyatt@wyatt`.
+4. Read `skills/wyatt-start/install.md` in that folder and follow it. It covers the
+   tools, the sign-ins and the setup, and asks the owner before changing anything.
+
+**To install by hand instead,** type these in Claude Code, start a new session in your
+app's folder and type **Start a Wyatt session**:
+
+```
+/plugin marketplace add WaitWut/wyatt
+/plugin install wyatt@wyatt
+```
+
+The full guide is [docs/SETUP.md](docs/SETUP.md), for brand-new and existing apps.
 
 ## Where it comes from
 

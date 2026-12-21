@@ -88,8 +88,12 @@ Before asking any setup question, run the checks in section 3 (a shell, git, nod
 PowerShell 7, GitHub sign-in and the builder command). With no settings file yet,
 test the builder command at its usual name and install location. Report the result
 to the owner in plain words: what is there, and for anything missing, what it is
-for and where to get it (the install list in `${CLAUDE_PLUGIN_ROOT}/docs/SETUP.md`). Carry on
-with the questions either way, but do not dispatch until everything is there.
+for. Offer to install what is missing: follow steps 2 to 4 of
+`${CLAUDE_PLUGIN_ROOT}/skills/wyatt-start/install.md`, which asks the owner first and
+leaves the sign-ins to them. If they would rather do it themselves, point them to the
+install list in `${CLAUDE_PLUGIN_ROOT}/docs/SETUP.md`. Carry on with the questions
+either way, but do not dispatch until everything is there. If you came here from
+`install.md`, this check is already done.
 
 ### Checking an existing setup
 
