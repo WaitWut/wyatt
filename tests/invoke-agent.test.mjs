@@ -685,6 +685,8 @@ test("an Antigravity reviewer that runs out of quota says so and keeps its proof
   assert.equal(out.status, 1, out.out);
   assert.match(out.stdout, /^outcome: quota-exhausted$/m);
   assert.match(out.stdout, /quota has run out/);
+  assert.match(out.stdout, /Ask the owner whether to wait/, "a used-up quota was passed over without asking the owner");
+  assert.match(out.stdout, /^quota_resets_at: 2026-12-28T14:53:20Z$/m, "the reset time agy named was lost");
   assert.equal(p.third().status, 0, "running out of quota took the proof away");
   const answered = p.third({ FAKE_AGY_QUOTA_TEXT: "1" });
   assert.match(answered.stdout, /^outcome: completed$/m, "an answer that mentions a quota was taken for a quota refusal");

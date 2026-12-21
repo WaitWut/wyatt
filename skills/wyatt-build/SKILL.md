@@ -48,9 +48,12 @@ and stop. Do not hand the owner commands to carry.
    4. If the settings name `review.third_opinion`, send it a third time as
       `--role third-opinion` with `third-opinion-prompt`, passing the proposal and
       any file it depends on with `--input` (that reviewer has no tools and reads
-      only what it is given). If it ends `outcome: quota-exhausted`, go on without
-      it and say so in the decision record. Any other failure of it is reported to
-      the owner like a failed review.
+      only what it is given). If it ends `outcome: quota-exhausted`, do not go on
+      quietly: ask the owner one question with three answers, wait until the quota
+      resets (the launcher prints `quota_resets_at` when agy names it), upgrade
+      their plan for higher limits, or go ahead without it this once. Record the
+      answer in the decision record. Any other failure of it is reported to the
+      owner like a failed review.
    5. Show the owner the proposal and every answer side by side, with what you
       changed and what you disagree with.
    6. Record the outcome in the decision record. This step cannot be skipped. If the

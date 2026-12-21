@@ -656,14 +656,16 @@ async function session(record, agent, { cwd, prompt, adapterRole, env }) {
       rmSync(proofFile(agent.name), { force: true });
     }
   }
-  // A free quota that ran out is not a failed review: the owner hears so and the work
-  // goes on without this opinion (rulebook, section 4).
+  // A quota that ran out is not a failed review, and it is never passed over quietly:
+  // the owner decides what happens next (rulebook, section 4).
   if (events.quotaExhausted && record.outcome === "error" && !result.timedOut && !result.startError && !result.stdinError) {
     record.outcome = "quota-exhausted";
+    if (events.quotaResetsAt) record.quota_resets_at = events.quotaResetsAt;
+    const when = events.quotaResetsAt ? ` It resets at ${events.quotaResetsAt}.` : "";
     say(
       record.role === "third-opinion"
-        ? `${agent.name}'s quota has run out, so the third opinion did not happen. It is optional: go on without it and say so in the decision record.`
-        : `${agent.name}'s quota has run out, so this review did not happen. It is required: the work waits until the quota resets or the owner waives the review.`,
+        ? `${agent.name}'s quota has run out, so the third opinion did not happen.${when} Ask the owner whether to wait for the reset, upgrade their plan for higher limits, or go ahead without it this once, and record the answer in the decision record.`
+        : `${agent.name}'s quota has run out, so this review did not happen.${when} It is required: the work waits until the quota resets or the owner waives the review.`,
     );
   }
   record.finished = new Date().toISOString();
@@ -676,6 +678,7 @@ async function session(record, agent, { cwd, prompt, adapterRole, env }) {
   say(`outcome: ${record.outcome}`);
   if (record.session_id) say(`session: ${record.session_id}`);
   if (record.content_tree) say(`content: ${record.content_tree}`);
+  if (record.quota_resets_at) say(`quota_resets_at: ${record.quota_resets_at}`);
   say(`result: ${record.result_file}`);
   say(`log: ${record.log_file}`);
   return record.outcome === "completed" ? 0 : 1;

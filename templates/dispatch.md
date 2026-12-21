@@ -206,8 +206,10 @@ launcher refuses a model from the lead's company or from the second opinion's or
 team's. The Antigravity reviewer has no tools: it gets each `--input` file whole as
 text in its prompt, so pass the proposal and any file it depends on (each must be
 UTF-8 text, and all of them together under 300,000 characters). If the launcher
-reports `outcome: quota-exhausted`, the free quota is used up: go on without the
-third opinion and say so in the decision record. `agy usage` shows when it resets.
+reports `outcome: quota-exhausted`, the free quota is used up. Ask the owner whether
+to wait for the reset (`quota_resets_at`, or `agy usage`), upgrade their plan for
+higher limits, or go ahead without the third opinion this once, and record the
+answer in the decision record.
 
 For a sensitive-area change, the red team reads the branch's work instead, with the
 `sensitive-red-team-command`. Commit the work on the branch first, and run verify

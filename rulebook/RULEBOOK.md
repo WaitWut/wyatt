@@ -143,9 +143,11 @@ briefs add up to three.
 - **Third opinion, when the settings name one.** `review.third_opinion` is a
   reviewer from a third company, neither the lead's nor the second opinion's, such
   as Gemini through Antigravity. The lead sends it the proposal as well, in a fresh
-  session, with the `third-opinion-prompt`. It is optional: if it cannot run, for
-  example because its free quota is used up, the lead goes on without it and says
-  so in the decision record. It never holds up the work.
+  session, with the `third-opinion-prompt`. It is optional, but never skipped
+  quietly. If its free quota is used up, the lead asks the owner whether to wait
+  for the reset, upgrade the plan, or go ahead without it this once, and records
+  the answer in the decision record. Any other failure is reported like a failed
+  review.
   - **Why:** two companies can share a blind spot. A third one is cheap insurance
     on the plans that cost the most to get wrong.
 - The lead puts every answer in front of the owner next to the proposal, says what

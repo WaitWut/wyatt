@@ -200,6 +200,8 @@ const EVENT_TYPES = new Set(["init", "step_update", "result"]);
 // agy's refusal when the free weekly allowance is used up. Throttling and other
 // errors are plain failures, not this.
 const QUOTA = /quota (reached|exceeded|exhausted)|quota has been (reached|exceeded|exhausted)/i;
+// agy names the reset time next to the refusal, such as "Your quota resets at 2026-12-28T14:53:20Z."
+const RESETS = /resets? (?:at|on) ([0-9][0-9T:.\-]+Z?)/i;
 const CONVERSATION_ID = /^[0-9a-f-]{8,64}$/i;
 
 /**
@@ -217,7 +219,10 @@ export function readEvents(text) {
   let succeeded = false;
   let finalText = null;
   let quotaExhausted = false;
+  let quotaResetsAt = null;
   for (const line of text.split(/\r?\n/)) {
+    const reset = RESETS.exec(line);
+    if (reset && QUOTA.test(line)) quotaResetsAt = reset[1];
     if (!line.trim()) continue;
     let event;
     try {
@@ -261,7 +266,7 @@ export function readEvents(text) {
     }
   }
   // A run that answered did not run out of quota, whatever its text says.
-  if (succeeded) quotaExhausted = false;
+  if (succeeded) { quotaExhausted = false; quotaResetsAt = null; }
   let turnFailed = !succeeded;
   if (results !== 1) {
     turnFailed = true;
@@ -291,6 +296,7 @@ export function readEvents(text) {
     turnCompleted: succeeded && !turnFailed,
     turnFailed,
     quotaExhausted,
+    quotaResetsAt,
     errors,
     finalText,
     commands: [],

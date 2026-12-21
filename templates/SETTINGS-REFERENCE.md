@@ -95,7 +95,8 @@ and refuses models it does not know.
 proposals after the other two, such as the `antigravity` agent and
 the strongest free model `agy models` lists, at high effort. The launcher refuses it from the lead's company or from
 the company of `second_opinion` or `red_team`. Leave it out to skip the third
-opinion. Running out of its free quota never holds up the work.
+opinion. When its free quota runs out, the lead asks you whether to wait for the
+reset, upgrade your plan, or go ahead without it this once.
 
 `sensitive_red_team` is the reviewer for sensitive work, when it should differ from
 `red_team`. With a Codex builder it is the `claude` agent and a Claude model, such as
