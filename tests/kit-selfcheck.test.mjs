@@ -80,6 +80,7 @@ const EXPECTED_BLOCKS = [
   "second-opinion-prompt",
   "red-team-prompt",
   "sensitive-red-team-prompt",
+  "third-opinion-prompt",
 ];
 
 test("every copy-only block exists exactly once, in templates/dispatch.md (fails if one is deleted, renamed or copied into another marked block)", () => {
@@ -207,7 +208,7 @@ test("the settings template parses and has every field the scripts read (fails i
   assert.deepEqual(Object.keys(settings.builder.models).sort(), ["default", "escalation", "mechanical", "reasoning"]);
   assert.equal(settings.wyatt, "2");
   assert.ok(settings.agents[settings.builder.agent], "builder.agent names no entry under agents");
-  for (const role of ["second_opinion", "red_team", "sensitive_red_team"]) {
+  for (const role of ["second_opinion", "red_team", "sensitive_red_team", "third_opinion"]) {
     assert.ok(settings.agents[settings.review[role].agent], `review.${role}.agent names no entry under agents`);
   }
   assert.ok(Array.isArray(settings.data_sharing.companies), "data_sharing.companies must be a list");

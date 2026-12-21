@@ -140,7 +140,15 @@ briefs add up to three.
   - a **red team**, which tries to break the plan: ways it loses data, opens a
     security hole, fails real users, or passes its tests while doing the wrong
     thing.
-- The lead puts both answers in front of the owner next to the proposal, says what
+- **Third opinion, when the settings name one.** `review.third_opinion` is a
+  reviewer from a third company, neither the lead's nor the second opinion's, such
+  as Gemini through Antigravity. The lead sends it the proposal as well, in a fresh
+  session, with the `third-opinion-prompt`. It is optional: if it cannot run, for
+  example because its free quota is used up, the lead goes on without it and says
+  so in the decision record. It never holds up the work.
+  - **Why:** two companies can share a blind spot. A third one is cheap insurance
+    on the plans that cost the most to get wrong.
+- The lead puts every answer in front of the owner next to the proposal, says what
   it changed in response and what it disagrees with, and why.
 - **Sensitive work gets red-teamed too.** A change in a sensitive area (section 3)
   is red-teamed against its diff before the lead asks the merge question or merges.

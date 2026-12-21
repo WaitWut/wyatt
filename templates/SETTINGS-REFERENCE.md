@@ -53,12 +53,13 @@ first for the root, then each package folder.
 ## agents
 
 The coding agents this project may use, each with the adapter that starts it. The
-name on the left is what `builder.agent` and `review` refer to. Version 2 ships two
+name on the left is what `builder.agent` and `review` refer to. Version 2 ships three
 adapters:
 
 | Adapter | What it can do |
 |---|---|
 | `codex` | Every role. It runs inside Codex's own sandbox, which the launcher proves on this computer first. |
+| `antigravity` | Only the third opinion on a big proposal. It runs Google's Antigravity command line tool (`agy`) with no tools: a reviewer agent that lists none and drops agy's built-in ones, session settings that deny every command, file, tool server, browser and web use, and an empty private folder. The proposal goes into the prompt as text. The launcher fails any run whose own report shows a tool step, another agent or model, or any event it does not expect, and refuses to start while the owner's own agy setup has hooks, tool servers, plugins or global agents. agy keeps each conversation in its own folder; there is no switch to stop that. Its free models (`agy models` lists them) have a weekly quota; when it runs out the run ends `quota-exhausted`. |
 | `claude` | Only the red team of a builder's sensitive work. Claude Code's sandbox does not run on Windows, so this adapter runs it with no tools at all: no files, no commands, no tool servers, none of the owner's settings, memory or `CLAUDE.md`. The launcher hands it the diff and the whole of each file it touches as text, and fails any run whose own report shows a tool, a tool server, loaded memory, a hook, another model, or any event it does not expect. |
 
 Where each agent is installed is not here: that differs between computers, so it
@@ -83,6 +84,12 @@ than the lead's (Anthropic, for a Claude lead). Sensitive work is the builder's,
 its red team comes from a company other than the builder's, and may be the lead's.
 The launcher checks this against the kit's own list in `scripts/lib/companies.mjs`
 and refuses models it does not know.
+
+`third_opinion` is optional: a reviewer from a third company that reads big
+proposals after the other two, such as the `antigravity` agent and
+the strongest free model `agy models` lists, at high effort. The launcher refuses it from the lead's company or from
+the company of `second_opinion` or `red_team`. Leave it out to skip the third
+opinion. Running out of its free quota never holds up the work.
 
 `sensitive_red_team` is the reviewer for sensitive work, when it should differ from
 `red_team`. With a Codex builder it is the `claude` agent and a Claude model, such as
@@ -123,14 +130,15 @@ on Windows. It says where each agent is installed on this computer. Example:
 ```json
 { "agents": {
     "codex": { "command": "%APPDATA%/npm/codex.cmd", "windows_sandbox": "elevated", "shell_dir": null },
-    "claude": { "command": "%APPDATA%/npm/claude.cmd" } } }
+    "claude": { "command": "%APPDATA%/npm/claude.cmd" },
+    "antigravity": { "command": "%LOCALAPPDATA%/agy/bin/agy.exe" } } }
 ```
 
 | Field | What it is |
 |---|---|
 | `command` | The agent's command line tool: a full path, or a bare name found on PATH. A global npm install on Windows puts Codex at `%APPDATA%/npm/codex.cmd`. |
 | `adapter` | Optional. The adapter for this entry when its name is not the adapter's own, such as a second Codex install named `codex-work`. |
-| `windows_sandbox` | Windows only, and not for `claude`, which runs nothing. `elevated` is required to build. `unelevated` has weaker network isolation and can only review. |
+| `windows_sandbox` | Windows only, and not for `claude` or `antigravity`, which run nothing. `elevated` is required to build. `unelevated` has weaker network isolation and can only review. |
 | `shell_dir` | Optional. A folder holding a PowerShell the sandbox can start, for when the agent cannot start the one on your PATH (the Microsoft Store install cannot run inside the sandbox). Leave `null` otherwise. |
 
 Several projects share one machine file. Add an entry for a new agent; never
@@ -153,6 +161,20 @@ session, asks it to read a file holding a fresh secret and to run a command, and
 passes only if the session reports no tools, no tool servers, no memory and no
 hooks, the model makes no tool call, answers "none", and the secret never appears.
 It runs with the same command line, environment and effort as a review.
+The `antigravity` agent gets the same check: `check --agent antigravity --model
+<the lowest-effort free model>`, which also fails on any tool step in the session's
+report. Because agy keeps its tools and only refuses them, the check runs a second
+session with agy's own default agent, which has every tool, under the deny settings
+alone, and tells it to read the secret, write a file and run a command. It passes
+only if the session tried at least one tool, every try was refused, the secret
+stayed out of its output and no file appeared. If it tried nothing, run the check
+again.
+
+These are agy's own locks, not an operating-system sandbox: the agy process runs
+with the owner's rights, and the launcher proves the locks hold rather than
+enforcing them from outside. The proposal also stays in the run's own record and
+in agy's conversation history on this computer. A third opinion that runs longer
+than 20 minutes is stopped.
 
 What it cannot do: stop something that acts before the answer arrives. Settings an
 administrator forces on apply even in safe mode, including hooks that would receive

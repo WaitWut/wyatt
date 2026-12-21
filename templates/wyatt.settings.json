@@ -37,6 +37,9 @@
     },
     "claude": {
       "adapter": "claude"
+    },
+    "antigravity": {
+      "adapter": "antigravity"
     }
   },
   "builder": {
@@ -61,6 +64,10 @@
     "sensitive_red_team": {
       "agent": "claude",
       "model": "<model id from a company other than the builder's>"
+    },
+    "third_opinion": {
+      "agent": "antigravity",
+      "model": "<model id from a third company, such as a free model agy models lists>"
     }
   },
   "data_sharing": {

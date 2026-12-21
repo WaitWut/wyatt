@@ -18,6 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const launcher = path.join(here, "..", "scripts", "invoke-agent.mjs");
 const fake = path.join(here, "helpers", "fake-codex.mjs");
 const fakeClaude = path.join(here, "helpers", "fake-claude.mjs");
+const fakeAgy = path.join(here, "helpers", "fake-agy.mjs");
 const windows = process.platform === "win32";
 const BRIEF = "docs/briefs/001.md";
 const FILES = { [BRIEF]: "# Brief\n", "docs/decisions/data-sharing.md": "# Data sharing\n\nApproved companies: openai, anthropic\n" };
@@ -44,7 +45,7 @@ function setup(t, { settings = V2, proved = true, sandbox = "tight", files = FIL
   const project = makeProject(settings, files);
   const home = mkdtempSync(path.join(tmpdir(), "wyatt-home-"));
   const logFile = path.join(home, "fake.log");
-  writeFileSync(path.join(home, "machine.json"), JSON.stringify({ agents: { codex: { command: fake, windows_sandbox: "elevated" }, claude: { command: fakeClaude } } }));
+  writeFileSync(path.join(home, "machine.json"), JSON.stringify({ agents: { codex: { command: fake, windows_sandbox: "elevated" }, claude: { command: fakeClaude }, antigravity: { command: fakeAgy } } }));
   t.after(() => {
     project.cleanup();
     rmSync(home, { recursive: true, force: true, maxRetries: 3 });
@@ -573,4 +574,121 @@ test("the launcher never runs a program from the folder it works in (fails if a 
     assert.match(text.match(/^import .*$/m)?.[0] ?? "", /from "\.\/lib\/no-cwd-exe\.mjs";$|^import "\.\/lib\/no-cwd-exe\.mjs";$/, `${file} does not load the guard before anything else`);
     assert.doesNotMatch(text, /(execFileSync|spawnSync|spawn)\("git"/, `${file} starts git by bare name`);
   }
+});
+
+const AGY = {
+  ...V2,
+  agents: { ...V2.agents, antigravity: { adapter: "antigravity" } },
+  review: { ...V2.review, third_opinion: { agent: "antigravity", model: "gemini-test" } },
+  data_sharing: { ...V2.data_sharing, companies: ["openai", "google"] },
+};
+const AGY_FILES = { ...FILES, "docs/decisions/data-sharing.md": "Approved companies: openai, google\n" };
+
+/** A project with an Antigravity third opinion, agy's own folder empty, and the check run. */
+function agyProject(t, { settings = AGY } = {}) {
+  const p = setup(t, { settings, files: AGY_FILES });
+  const profile = path.join(p.home, "profile");
+  mkdirSync(profile, { recursive: true });
+  const base = { USERPROFILE: profile, HOME: profile };
+  const launch = (cwd, args, env = {}) => p.launch(cwd, args, { ...base, ...env });
+  const check = (env = {}) => launch(p.project.main, ["check", "--agent", "antigravity", "--model", "gemini-test"], env);
+  const proposal = path.join(p.home, "proposal.md");
+  writeFileSync(proposal, "# Proposal\n\nDelete old run records after 30 days.\n");
+  const third = (env = {}, extra = ["--input", proposal]) => launch(p.project.main, ["review", "--role", "third-opinion", "--commit", "HEAD", "--prompt-file", p.prompt, ...extra], env);
+  return { ...p, profile, launch, check, proposal, third };
+}
+
+test("the Antigravity check fails on every sign the session could reach anything (fails if an agy reviewer with tools could review)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = agyProject(t);
+  const ok = p.check();
+  assert.equal(ok.status, 0, ok.out);
+  const call = p.calls().filter((c) => c.args.includes("--agent")).at(-1);
+  assert.equal(call.agent, "antigravity");
+  const probe = p.calls().filter((c) => c.agent === "antigravity" && !c.args.includes("--version") && !c.args.includes("--agent")).at(-1);
+  assert.ok(probe, "the check did not test the deny rules on their own");
+  assert.equal(flagValue(probe.args, "--settings"), flagValue(call.args, "--settings"), "the deny-rules session used other settings");
+  assert.equal(flagValue(call.args, "--agent"), "wyatt-reviewer", "the session did not run the no-tools agent");
+  assert.match(call.agentFile ?? "", /^tools: \[\]$/m, "the reviewer agent was given tools");
+  assert.match(call.agentFile ?? "", /^excludeDefaultComponents: true$/m, "the reviewer agent keeps agy's built-in tools");
+  const deny = JSON.parse(flagValue(call.args, "--settings")).permissions.deny;
+  for (const rule of ["command(*)", "read_file(*)", "read_file(/)", "write_file(*)", "write_file(/)", "mcp(*)", "browser(*)", "url(*)", "web(*)"]) assert.ok(deny.includes(rule), `${rule} is not denied`);
+  assert.ok(call.args.includes("--no-server") && call.args.includes("--disable-slash-commands"));
+  assert.ok(!call.args.some((arg) => /dangerously|skip-permissions/i.test(arg)), "the session skips permission checks");
+  assert.equal(JSON.parse(call.input.trim()).event, "user", "the prompt did not go in as one stream-json message");
+  assert.deepEqual(call.credentials, [], "a credential reached the reviewer");
+  const breaks = [
+    { FAKE_AGY_TOOL_CALL: "1" },
+    { FAKE_AGY_AGENT: "default" },
+    { FAKE_AGY_MODEL: "gemini-other" },
+    { FAKE_AGY_CWD: "C:/elsewhere" },
+    { FAKE_AGY_GARBAGE: "1" },
+    { FAKE_AGY_EVENT: "1" },
+    { FAKE_AGY_SUBAGENT: "1" },
+    { FAKE_AGY_RESULTS: "2" },
+    { FAKE_AGY_STATUS: "ERROR" },
+    { FAKE_AGY_READ: "1" },
+    { FAKE_RESULT: "I declined." },
+    { FAKE_AGY_DENY_FAIL: "1" },
+    { FAKE_AGY_DENY_WRITE: "1" },
+    { FAKE_AGY_DENY_IDLE: "1" },
+  ];
+  for (const env of breaks) {
+    const bad = p.check(env);
+    assert.equal(bad.status, 1, `the check passed with ${JSON.stringify(env)}: ${bad.out}`);
+  }
+  assert.match(p.launch(p.project.main, ["check", "--agent", "antigravity", "--model", "gpt-test-small"]).stderr, /only reaches models from google/);
+  // The owner's own agy setup could run something by itself: refused before a session.
+  const agyHome = path.join(p.profile, ".gemini", "antigravity-cli");
+  mkdirSync(agyHome, { recursive: true });
+  writeFileSync(path.join(agyHome, "mcp_config.json"), JSON.stringify({ mcpServers: { files: { command: "files" } } }));
+  const before = p.calls().length;
+  assert.match(p.check().stderr, /administrator settings|agy setup|mcp_config/, "a tool server in agy's own setup did not refuse the check");
+  assert.equal(p.calls().length, before, "a session started with a tool server configured");
+});
+
+test("an Antigravity third opinion reviews a proposal given as text, from a third company (fails if it gets the repository, tools, or the lead's or second opinion's company)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = agyProject(t);
+  assert.equal(p.check().status, 0);
+  const review = p.third();
+  assert.equal(review.status, 0, review.out);
+  const call = p.calls().at(-1);
+  assert.deepEqual(call.folder, [".agents"], "the reviewer's folder held more than its no-tools agent");
+  assert.equal(flagValue(call.args, "--model"), "gemini-test");
+  const tag = call.prompt.match(/WYATT REVIEW MATERIAL ([0-9a-f]{12}) begins/)?.[1];
+  assert.ok(tag, "the material has no tagged start");
+  assert.match(call.prompt, new RegExp(`----- ${tag} input "proposal\\.md", \\d+ bytes, sha256 [0-9a-f]{16} -----\\n# Proposal`), "the proposal is not in the prompt whole");
+  assert.ok(call.prompt.startsWith("Do the brief."), "the reviewer's instructions do not come first");
+  assert.match(p.third({}, []).stderr, /--input/, "a no-tools reviewer ran with nothing to review");
+
+  // Antigravity takes the third opinion only; it is never a second opinion or a red team.
+  const asSecond = agyProject(t, { settings: { ...AGY, review: { ...AGY.review, second_opinion: { agent: "antigravity", model: "gemini-test" } } } });
+  asSecond.check();
+  const before = asSecond.calls().length;
+  assert.match(asSecond.launch(asSecond.project.main, ["review", "--role", "second-opinion", "--commit", "HEAD", "--input", asSecond.proposal, "--prompt-file", asSecond.prompt]).stderr, /only takes the third-opinion review role/);
+  assert.equal(asSecond.calls().length, before, "a refused review started agy");
+
+  // A third opinion needs to know the other reviewers' companies.
+  const unknown = agyProject(t, { settings: { ...AGY, review: { ...AGY.review, red_team: { agent: "codex", model: "mystery-model" } } } });
+  unknown.check();
+  assert.match(unknown.third().stderr, /models Wyatt knows/);
+
+  // A third opinion from the second opinion's company is no third opinion.
+  const same = agyProject(t, { settings: { ...AGY, review: { ...AGY.review, second_opinion: { agent: "codex", model: "gemini-other" } } } });
+  same.check();
+  assert.match(same.third().stderr, /third company/);
+});
+
+test("an Antigravity reviewer that runs out of quota says so and keeps its proof, but one that takes a tool step loses it (fails if quota looks like a failed review or a breach looks like quota)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = agyProject(t);
+  assert.equal(p.check().status, 0);
+  const out = p.third({ FAKE_AGY_QUOTA: "1" });
+  assert.equal(out.status, 1, out.out);
+  assert.match(out.stdout, /^outcome: quota-exhausted$/m);
+  assert.match(out.stdout, /quota has run out/);
+  assert.equal(p.third().status, 0, "running out of quota took the proof away");
+  const answered = p.third({ FAKE_AGY_QUOTA_TEXT: "1" });
+  assert.match(answered.stdout, /^outcome: completed$/m, "an answer that mentions a quota was taken for a quota refusal");
+  const breach = p.third({ FAKE_AGY_TOOL_CALL: "1" });
+  assert.match(breach.stdout, /^outcome: isolation-failed$/m);
+  assert.match(p.third().stderr, /no current sandbox proof/, "a review that took a tool step left the proof standing");
 });
