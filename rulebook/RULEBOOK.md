@@ -369,6 +369,14 @@ does not fall back to pasting text for the owner to carry.
   - **Why:** without it, nothing ties the files that passed to the files that
     landed.
 - Read the whole diff, not the summary.
+- Read what the change can break, not just what it changed. For each changed
+  function, type, file format, setting or screen, find what uses it (search for
+  its name) and read those places. Ask whether they still work with the new
+  behaviour. Where nothing tests one of them, test it or put it on the list for
+  the owner.
+  - **Why:** a change can be right on every line it touches and still break
+    code elsewhere that relied on the old behaviour. The tests catch that only
+    where a test happens to cover it.
 - Check the integration, not just the branch.
 - A report that does not end with one verdict line (outcome `no-verdict`) is a
   question, not a result. Ask the builder (a fresh read-only session, through the launcher); do not

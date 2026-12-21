@@ -26,6 +26,7 @@ Two or three sentences in plain language. Then the files:
 - The builder's report matched the worktree (builder diff check against the start
   commit: nothing blocking).
 - Read the whole diff against the brief.
+- Read what uses the changed code: `<places checked>`.
 - Proved the key tests can fail: broke `<what>`, saw `<test>` fail, restored it.
 - `<verify command>`: PASSED (builder) / PASSED (lead) / not run, and why.
 - Looked at the result where a person sees it: `<page, printout, email>`.
