@@ -29,8 +29,9 @@ On the Windows computer where the work will happen, install:
 
 1. **Git for Windows** from git-scm.com. Keep the default options.
 2. **Node.js** 20 or newer from nodejs.org.
-3. **PowerShell 7.6**. Version 7.7 and the Microsoft Store version are a kind that
-   Codex's sandbox cannot start, so install 7.6 with this command:
+3. **PowerShell 7.6**. Codex's sandbox cannot start version 7.7 or the Microsoft Store
+   version. It uses the older PowerShell built into Windows instead, which works, but
+   7.6 is better. Install it with this command:
    ```powershell
    winget install --id Microsoft.PowerShell -e --source winget -v 7.6.11.0 --installer-type wix
    ```

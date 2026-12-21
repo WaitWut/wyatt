@@ -25,8 +25,11 @@ Run each check. Change nothing yet.
 | Codex | `codex --version`, `codex login status` | a version, signed in | builds the code |
 | Claude Code command | `claude --version` | a version | runs a separate reviewer for sensitive work |
 
-If `pwsh` comes from a `WindowsApps` folder, it is the Microsoft Store version.
-Codex's sandbox cannot start that one, so treat PowerShell 7 as missing.
+If `pwsh` comes from a `WindowsApps` folder, it is the packaged version that the
+Microsoft Store and PowerShell 7.7 install. Codex's sandbox cannot start that one and
+uses the older PowerShell built into Windows instead. Wyatt still works, so do not
+call PowerShell missing: offer 7.6 as recommended, and go on without it if the owner
+says no.
 
 ## 2. Ask once
 
@@ -54,7 +57,7 @@ npm install -g @anthropic-ai/claude-code
 ```
 
 - **Keep the version on the PowerShell line.** Version 7.7 and later install the
-  kind Codex's sandbox cannot start. If 7.6.11.0 is gone, use the newest 7.6 that
+  packaged kind Codex's sandbox cannot start. If 7.6.11.0 is gone, use the newest 7.6 that
   `winget show` offers with `--installer-type wix`.
 - **This session does not see new tools by itself.** Start each PowerShell command
   after an install with:
@@ -94,10 +97,11 @@ the owner to turn updates on in `/plugin`, under Marketplaces.
 
 Read `SKILL.md`, next to this file, and follow it now.
 
-- **This folder is their app's code:** go to "Setting up a project". Asking you to
-  install Wyatt is the yes to begin. The tool check is already done.
-- **It is not, or you are not sure:** do not set Wyatt up here. Tell the owner Wyatt
-  is installed. The last step is to open their app's folder in a new Claude Code
+- **This folder is their app's code, or an empty git repository:** an empty
+  repository is a brand-new app. Go to "Setting up a project". Asking you to install Wyatt is the yes to
+  begin. The tool check is already done.
+- **You cannot tell:** ask whether this folder is the app.
+- **It is not:** do not set Wyatt up here. Tell the owner Wyatt is installed. The last step is to open their app's folder in a new Claude Code
   session and type **Start a Wyatt session**. If they have no app yet, offer to help
   create an empty GitHub repository first.
 
