@@ -73,26 +73,22 @@ changing one is a one-line edit.
 
 ## Using Wyatt with Claude Projects
 
-Claude Projects (beta) is a coordinator Claude that hands tasks to separate
-threads.
+Wyatt works inside Claude Projects (beta). Run a thread on your own computer and
+Wyatt works there the same as anywhere else. The project keeps track of the
+threads, and Wyatt runs the build in each one.
 
-**What works:** a thread that runs on your own computer through Remote Control. It
-uses your real Claude Code setup (plugins, skills, hooks, settings and the launcher
-that starts Codex), so Wyatt runs there as it does anywhere else.
+1. In the Claude desktop app, turn on Remote Control for your project's folder, or
+   run `claude remote-control` in that folder and leave it running.
+2. Start the thread with **Work locally**, so it runs on your computer instead of
+   in the cloud.
+3. That thread uses your own Claude Code setup (settings, hooks, tools and the
+   launcher that starts Codex), so Wyatt runs as it does anywhere else.
 
 Two things to know:
 
-- That kind of thread does not load the Project's memory, only its instructions.
-- Running Wyatt inside a Project means two managers. Let the Project keep track of
-  threads, and let Wyatt run the build.
-
-**What doesn't work yet:** cloud threads. Wyatt version 1 is Windows-only, and cloud
-threads run on Linux without your local hooks, settings, skills or launcher.
-
-**Why not just use Claude Projects?** If you're happy with one company's models
-making the calls, use Claude Projects. It's the polished default. Wyatt is for when
-you want models from two companies checking each other, control over what each job
-costs, and a deliberate point where a person signs off.
+- A local thread starts with the project's instructions, but not its memory.
+- Cloud threads can't run Wyatt yet. They don't get your local setup, and Wyatt
+  is Windows-only for now.
 
 See the [Claude Projects docs](https://code.claude.com/docs/en/claude-projects).
 Projects is in beta, so details may change.
