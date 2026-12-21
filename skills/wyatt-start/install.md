@@ -98,11 +98,12 @@ the owner to turn updates on in `/plugin`, under Marketplaces.
 Read `SKILL.md`, next to this file, and follow it now.
 
 - **This folder is their app's code, or an empty git repository:** an empty
-  repository is a brand-new app. Go to "Setting up a project". Asking you to install Wyatt is the yes to
-  begin. The tool check is already done.
+  repository is a brand-new app. Go to "Setting up a project". Asking you to install
+  Wyatt is the yes to begin. The tool check is already done.
 - **You cannot tell:** ask whether this folder is the app.
-- **It is not:** do not set Wyatt up here. Tell the owner Wyatt is installed. The last step is to open their app's folder in a new Claude Code
-  session and type **Start a Wyatt session**. If they have no app yet, offer to help
+- **It is not:** do not set Wyatt up here. Tell the owner Wyatt is installed. The last
+  step is to open their app's folder in a new Claude Code session and type **Start a
+  Wyatt session**. If they have no app yet, offer to help
   create an empty GitHub repository first.
 
 In any later session Wyatt loads by itself.
