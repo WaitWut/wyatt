@@ -8,7 +8,11 @@ start with the same steps.
 
 ## Quick path
 
-Open your app's folder in Claude Code and say: **Install Wyatt from
+You need Claude Code first, installed and signed in on a paid Claude plan (the free
+plan does not include it). To install it, see step 6 of
+[Install the tools](#1-install-the-tools).
+
+Then open your app's folder in Claude Code and say: **Install Wyatt from
 https://github.com/WaitWut/wyatt**. Claude does steps 1 to 3 below with you and goes
 straight into setup.
 
@@ -48,7 +52,11 @@ On the Windows computer where the work will happen, install:
    npm install -g @openai/codex
    codex login
    ```
-6. **Claude Code**, either the Claude desktop app or the terminal version.
+6. **Claude Code**, signed in on a paid Claude plan: either the Claude desktop app, or
+   the terminal version, with this command in PowerShell:
+   ```powershell
+   irm https://claude.ai/install.ps1 | iex
+   ```
 
 ### 2. Check your tools
 

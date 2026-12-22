@@ -227,8 +227,9 @@ Ask these once, together, each with your recommendation:
    main. Then tell the owner what is still missing: sensitive work needs a red team
    from a company other than the builder's. With a Codex builder that is a fresh
    Claude reviewer with no tools (`review.sensitive_red_team`), so `anthropic` must
-   be on the list. Add `claude` to the machine file (`%APPDATA%/npm/claude.cmd` for a
-   global npm install) and run `check --agent claude --model <cheapest Claude
+   be on the list. Add `claude` to the machine file (`%USERPROFILE%/.local/bin/claude.exe`
+   for Anthropic's own installer, `%APPDATA%/npm/claude.cmd` for a global npm install)
+   and run `check --agent claude --model <cheapest Claude
    model>`. If the owner leaves Anthropic off, a sensitive merge waits or the owner
    waives its red team.
 7. **Hard rules and open questions** for `AGENTS.md`.

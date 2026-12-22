@@ -99,7 +99,7 @@ Projects is in beta, so details may change.
 - Windows 10 or 11. Mac and Linux are described in
   [docs/platforms.md](docs/platforms.md) but untested.
 - [Claude Code](https://code.claude.com), in the Claude desktop app or the terminal,
-  on a Claude plan that includes it.
+  signed in on a paid Claude plan. The free plan does not include Claude Code.
 - The [Codex](https://github.com/openai/codex) command line tool, signed in with
   your OpenAI or ChatGPT account.
 - Git for Windows, Node.js 20 or newer, and PowerShell 7.6.
@@ -108,11 +108,21 @@ Projects is in beta, so details may change.
   check that runs on pull requests. A repo is the folder GitHub keeps your code and
   its history in.
 
-Wyatt checks these when you start and offers to install what's missing.
+Only Claude Code has to be there first. Wyatt checks for the rest when you start and
+offers to install what's missing.
 
 ## How to start
 
-In Claude Code, open your app's folder and say:
+**First, Claude Code.** You need Claude Code installed and signed in on a paid Claude
+plan. If you don't have it, paste this in PowerShell, then open a new window and run
+`claude` to sign in. [Anthropic's setup page](https://code.claude.com/docs/en/setup#install-claude-code)
+has the details.
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+```
+
+**Then, one sentence.** In Claude Code, open your app's folder and say:
 
 > Install Wyatt from https://github.com/WaitWut/wyatt
 
