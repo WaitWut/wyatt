@@ -420,6 +420,25 @@ test("a no-tools Claude red-teams verified work from the pull request's diff and
   assert.equal(p.calls().at(-1).agent, undefined, "a plain red team went to the sensitive reviewer");
 });
 
+test("the builder can fix what a red team found and a second round reads the result (fails if the lead has to write the fix)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = sensitiveProject(t);
+  assert.equal(p.redTeam().status, 0);
+  assert.match(p.launch(p.work.dir, ["correct", "--run", p.buildId, "--prompt-file", p.prompt]).stderr, /has moved from/, "a correction ran on top of the lead's commit");
+  // What the build skill tells the lead to do: undo the local commit, keep the files.
+  git(p.work.dir, "reset", "-q", p.work.start);
+  assert.ok(existsSync(path.join(p.work.dir, "invoice.mjs")), "the reset lost the builder's work");
+  const fix = p.launch(p.work.dir, ["correct", "--run", p.buildId, "--prompt-file", p.prompt]);
+  assert.equal(fix.status, 0, fix.out);
+  writeFileSync(path.join(p.work.dir, "invoice.mjs"), "export const total = (a, b) => Number(a) + Number(b);\n");
+  git(p.work.dir, "add", "-A");
+  git(p.work.dir, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "fixed");
+  assert.match(p.redTeam().stderr, /newest verify run/, "the second round read work nobody verified");
+  assert.equal(p.launch(p.work.dir, ["verify", "--run", runId(fix.stdout)]).status, 0);
+  const second = p.redTeam();
+  assert.equal(second.status, 0, second.out);
+  assert.match(p.calls().filter((c) => c.agent === "claude").at(-1).prompt, /Number\(a\)/, "the second round did not get the fix");
+});
+
 test("a red team of a builder's work needs verified, committed, readable work, and approved companies (fails if it can pass work nobody verified or saw)", { skip: !windows && "the self-check is Windows only" }, (t) => {
   const p = setup(t, { settings: CLAUDE_REVIEW });
   p.launch(p.project.main, ["check", "--agent", "claude", "--model", "claude-test"]);

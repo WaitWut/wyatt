@@ -217,8 +217,9 @@ this question.
 **2. Work out the rest yourself.** Use the answer, the repository and these rules:
 
 - **Sensitive areas:** where a merge can do harm that is hard to undo: a live
-  database, payments, email to real people, legal pages. Draft the exact question you
-  will ask before merging work in each one.
+  database, payments, email to real people, legal pages. Data kept only on the user's
+  own device is not one by itself. Draft the exact question you will ask before merging
+  work in each one.
 - **Always the owner's to merge:** legal and privacy pages if the app has them.
 - **What a merge deploys:** what the deploy settings in the repository show. With no
   hosting yet, nothing.

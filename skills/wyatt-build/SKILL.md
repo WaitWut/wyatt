@@ -32,14 +32,22 @@ and stop. Do not hand the owner commands to carry.
    started with the version 1 launcher may be finished with it (correction,
    question) and landed; nothing new is dispatched.
 2. **Sensitive areas.** List the files the run will touch. If any match a
-   `sensitive_areas` entry, ask that entry's `question`, word for word, once, with
-   the pop-up question tool if you have it. Record the answer and the date for this
+   `sensitive_areas` entry and the run is a single brief, do not ask now: the one
+   question comes at the merge (section 6). For a longer run, ask that entry's
+   `question`, word for word, once, with the pop-up question tool if you have it. Record the answer and the date for this
    run. A yes covers this run and its chain of briefs only. If sensitive work shows
    up later in the run, or the work becomes riskier than what was agreed, ask again.
 3. **Big proposal?** A plan for a new project or version, a data model or
    architecture change, work that will become three or more briefs, or anything you
    judge complex enough to need more thought. Check again partway through: it is
-   big once separate briefs add up to three. If so:
+   big once separate briefs add up to three.
+
+   **First, check for the light path.** If this is a small first version by every line
+   of the list in rulebook section 4, tell the owner in one sentence, for example "This
+   is small, so I'll skip the plan reviews and have the finished code checked once."
+   Skip the steps below. The independent review in section 5 still happens.
+
+   Otherwise, if it is big:
    1. Flag it to the owner first, in two or three sentences: that it is big and why.
    2. Write the proposal to a file outside the repository.
    3. Send it with the `second-opinion-command` block twice, each a fresh session:
@@ -148,10 +156,11 @@ Mark each finding **blocking** or **note**.
 ## 4. Correct
 
 - Small, exact, in scope: fix it yourself after the builder's turn has ended, and
-  record it for the write-up.
+  record it for the write-up. Never after an independent review has read the work.
 - Needs implementation or judgement: send it back to the same session with the
   `correction-command` and `correction-prompt` blocks, at most five exact items,
-  nothing in a sensitive area. More than that, or reasoning needed: a new brief.
+  and in a sensitive area only for blocking findings from an independent review. More
+  than that, or reasoning needed: a new brief.
 - Then review again from step 3, including a new verify run: your own fixes change
   the content id too.
 
@@ -162,9 +171,30 @@ Mark each finding **blocking** or **note**.
    If it does not, something unreviewed is in the worktree or something reviewed
    is left out. A file that should not land is deleted from the worktree, and the
    verify runs again.
-2. Commit in the worktree, then push the branch by name:
-   `git push -u <remote> <branch>`.
-3. Open the pull request with `${CLAUDE_PLUGIN_ROOT}/templates/pr-writeup.md`. The
+2. Commit in the worktree. Do not push yet if the work needs the review in step 3.
+3. **Independent review of the finished work,** when it touches a sensitive area or took
+   the light path. Follow "Good enough, stop" in rulebook section 4:
+   1. Run the `sensitive-red-team-command` and `sensitive-red-team-prompt` blocks, as
+      section 4 of `templates/dispatch.md` describes. The launcher refuses unless the
+      newest verify run passed on exactly the committed content, and refuses a reviewer
+      from the builder's company; a fresh session from your own company is allowed.
+   2. Sort every finding into blocking or note, by the rulebook's list and not by the
+      reviewer's label. Put the notes in one issue. Do not fix them.
+   3. Nothing blocking: the review is done. Go to step 4.
+   4. Something blocking: undo the local commit but keep the files, with
+      `git -C <worktree> reset <start commit>`. This is safe only because the branch
+      has not been pushed or updated from main. Send only the blocking findings to the
+      builder with the `correction-command` and `correction-prompt` blocks. Then go
+      through section 3 and steps 1 and 2 again.
+   5. Run one second round, with the same command and the `follow-up-review-prompt`.
+   6. Still blocking: stop and ask the owner the question in rulebook section 4. Never
+      start a third round without their yes.
+
+   If no reviewer may do it, work in a sensitive area waits, or the owner waives the
+   review for this one diff and the write-up says so. On the light path, carry on and
+   say in the write-up that no independent reviewer read the work.
+4. Push the branch by name: `git push -u <remote> <branch>`.
+5. Open the pull request with `${CLAUDE_PLUGIN_ROOT}/templates/pr-writeup.md`. The
    write-up is the whole review. Include the `merge_deploys` sentence and the
    sensitive-area status. No closing keywords.
 
@@ -184,16 +214,15 @@ checks have not started yet. Wait a minute and read again. A check still missing
 after ten minutes is a stop. If main has moved,
 update the branch, push, and wait for the checks again.
 
-Before the merge question or merge in a sensitive area, red-team the branch's work
-with the `sensitive-red-team-command` and `sensitive-red-team-prompt` blocks, as section 4 of
-`templates/dispatch.md` describes, and put the answer in the write-up with the run
-id and the commit it covers. Run verify on the committed branch tip first whenever
-the branch changed since the last verify; the launcher refuses a red team of
-content the newest verify did not pass. If the branch changes after the red team,
-verify and red-team the new commit again. The launcher refuses a reviewer from the
-builder's company; a fresh session from your own company is allowed. If no such
-reviewer is set up, the merge waits, or the owner waives the red team for this one
-diff and the write-up says so.
+Put the independent review from section 5 in the write-up: its run id, the commit it
+covers, what was blocking and what became an issue. An update from main that merged
+without a conflict and changed none of this change's files needs a new verify run and
+the checks, not a new review. After any other change to the branch, verify it and run a
+review round again, within the two-round limit.
+
+**Sensitive area, single brief.** Ask one question now, in place of the start-of-run
+question and the sign-off below: show the result, name the area and what could go wrong
+there, and ask whether to merge. Record the answer for both.
 
 **Owner sign-off.** If the change alters anything people see or use (a screen,
 wording, an email, a flow, a default, behaviour another system relies on), show the

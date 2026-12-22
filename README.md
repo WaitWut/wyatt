@@ -52,8 +52,13 @@ It starts with you and ends with you.
 
 Changes your users will see or use wait for you to try them and approve. Work
 behind the scenes ships on its own once every check passes. Sensitive areas, such
-as a live database or anything that emails customers, still get one question from
-Wyatt per run.
+as a live database or anything that emails customers, get one question from Wyatt per
+run and an independent review of the finished code.
+
+The amount of review fits the work. A small first version, with no accounts, payments
+or other people's data, skips the plan reviews and has its finished code checked once.
+Reviews stop when nothing serious is left: small findings go on a list, and Wyatt asks
+you before a third round.
 
 Codex is the only builder so far. Support for other coding agents is in progress.
 

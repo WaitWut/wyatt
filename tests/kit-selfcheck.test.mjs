@@ -81,6 +81,7 @@ const EXPECTED_BLOCKS = [
   "red-team-prompt",
   "sensitive-red-team-prompt",
   "third-opinion-prompt",
+  "follow-up-review-prompt",
 ];
 
 test("every copy-only block exists exactly once, in templates/dispatch.md (fails if one is deleted, renamed or copied into another marked block)", () => {
@@ -160,6 +161,30 @@ test("big proposals are red-teamed and flagged to the owner (fails if either rul
   assert.match(rb, /\*\*Sensitive work gets red-teamed too\.\*\*/);
   assert.match(read("skills/wyatt-build/SKILL.md"), /(?<!sensitive-)red-team-prompt/);
   assert.match(read("skills/wyatt-build/SKILL.md"), /`sensitive-red-team-prompt`/);
+});
+
+test("review rounds end (fails if the two-round limit, the owner's say after it, or the meaning of blocking is dropped)", () => {
+  const rb = read("rulebook/RULEBOOK.md");
+  assert.match(rb, /### Good enough, stop/);
+  assert.match(rb, /\*\*Two rounds at most\.\*\*/);
+  assert.match(rb, /Still blocking after two rounds: stop and ask the owner/);
+  assert.match(rb, /In a sensitive area nothing merges with a blocking finding/);
+  assert.match(read("skills/wyatt-build/SKILL.md"), /Never\s+start a third round without their yes/);
+  for (const name of ["sensitive-red-team-prompt", "follow-up-review-prompt"]) {
+    const body = copyOnlyBlocks().find((b) => b.name === name).body.replace(/\s+/g, " ");
+    for (const phrase of ["loses or corrupts data", "opens a security or privacy hole", "Everything else is NOTE"]) assert.ok(body.includes(phrase), `${name} lost: ${phrase}`);
+  }
+});
+
+test("the light path is for small first versions only and keeps one review (fails if a limit or the review is dropped)", () => {
+  const rb = read("rulebook/RULEBOOK.md");
+  const path = rb.slice(rb.indexOf("**A small first version is not a big proposal.**"), rb.indexOf("For everything else that is big:"));
+  for (const limit of [/first version of a new app/, /one or two briefs/, /no accounts, no payments/, /own device/, /touches no sensitive area/, /one independent review of the\s+finished work/, /the full rules apply/]) assert.match(path, limit);
+});
+
+test("the author of a fix and its reviewer never share a company (fails if the lead may fix work after an independent review)", () => {
+  assert.match(read("rulebook/RULEBOOK.md"), /The builder makes every fix after an independent review of its work/);
+  assert.match(read("skills/wyatt-build/SKILL.md"), /Never after an independent review has read the work/);
 });
 
 test("the owner signs off on changes people see or use (fails if merge condition 9 is dropped)", () => {

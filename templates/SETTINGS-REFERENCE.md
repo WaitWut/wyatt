@@ -227,8 +227,9 @@ before it is merged, run the launcher from the main checkout with
 ## sensitive_areas
 
 A list of areas where merging can do harm that is hard to undo. Each has a `name`,
-the `paths` it covers, and the exact `question` the lead asks once per run. See
-rulebook section 3.
+the `paths` it covers, and the exact `question` the lead asks once per run. A run of a
+single brief is asked about at the merge instead. Data kept only on the user's own
+device is not an area by itself. See rulebook section 3.
 
 ## no_sensitive_areas_decision
 

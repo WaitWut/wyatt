@@ -64,9 +64,10 @@ not the message bus and not the merge button.
 Every piece of work goes round the same loop.
 
 0. **Before the run.** If the run touches a sensitive area, ask the owner the
-   sensitive-area question (section 3). If it is a big proposal, flag it to the
-   owner and get the independent review first: a second opinion and a red team
-   (section 4).
+   sensitive-area question (section 3), now or at the merge. If it is a big proposal,
+   flag it to the owner and get the independent review first: a second opinion and a
+   red team (section 4). A small first version skips that and gets one review of the
+   finished work instead.
 1. **Brief.** The lead writes one numbered brief for the task (section 5).
 2. **Dispatch.** The lead checks the brief, prepares a fresh worktree and launches
    the builder with the dispatch block (section 6).
@@ -74,8 +75,8 @@ Every piece of work goes round the same loop.
    with one verdict line: PASSED, FAILED or STOPPED. It commits nothing.
 4. **Review.** The lead reads the report, the worktree and the whole diff
    (section 7).
-5. **Correct.** Small exact fixes are the lead's. Anything bigger goes back to the
-   same builder session (section 8).
+5. **Correct.** Small exact fixes are the lead's, until an independent review has read
+   the work. Anything else goes back to the same builder session (section 8).
 6. **Land.** The lead commits, pushes and opens the pull request, whose write-up is
    the whole review (section 9).
 7. **Merge.** The lead merges only when every merge-gate condition holds, and
@@ -94,10 +95,21 @@ any part of the project where merging can cause harm that is hard to undo: a liv
 database, payments, anything that emails real people, legal pages. Each area comes
 with the exact question to ask.
 
+Data kept only on the user's own device, such as a list saved in their browser, does
+not make an area sensitive by itself. The lead still tests that it saves and loads,
+and, once the app is in use, that data saved by the last version still opens.
+
 - Before a run that includes work in a sensitive area, the lead asks the owner that
   question once, in its exact words. The question is whether the lead may merge
   that work on its own, for this run, when it passes review, checks and the merge
   gate.
+- **A run of one brief gets one question, at the merge.** The lead does not ask at the
+  start. When the work has passed review and checks, it shows the owner the result,
+  names the sensitive area and what could go wrong there, and asks whether to merge.
+  That one answer is both the yes for this run and the sign-off in section 10. If the
+  run grows to a second brief, the lead asks the area's question then.
+  - **Why:** a one-line fix once needed two yeses for the same change, and the first
+    came before there was anything to look at.
 - **Yes** covers this run and its chain of briefs only. It is never a standing
   permission. The next run asks again.
 - **No** means the lead still does all the work, then stops before each merge in
@@ -130,6 +142,28 @@ more briefs, or anything the lead judges complex enough to need more thought. It
 stays big if it only reaches that size partway through, for example when separate
 briefs add up to three.
 
+**A small first version is not a big proposal.** It takes the light path when all of
+these are true:
+
+- it is the first version of a new app, and fits in one or two briefs;
+- it has no accounts, no payments, and sends nothing to anyone;
+- it stores nothing about people other than the person using it, and keeps what it
+  stores on that person's own device;
+- it touches no sensitive area and nothing that is already in use.
+
+On the light path the lead tells the owner in one sentence, skips the second opinion,
+red team and third opinion on the plan, and gets one independent review of the
+finished work before the merge, with the `sensitive-red-team-command` and
+`sensitive-red-team-prompt` blocks. If the settings name no reviewer who may do it, the
+write-up says that no independent reviewer read the work. If any line above stops being
+true partway through, the light path ends and the full rules apply from there.
+
+- **Why:** a one-page to-do list for one person got two reviews of its plan, four of its
+  code and an hour of work. The review of the finished code found the bugs that
+  mattered. Most of the rest was polish on something nobody had used yet.
+
+For everything else that is big:
+
 - **Flag it first.** Before planning goes further, the lead tells the owner the
   work is big and why, in two or three sentences.
 - **Independent review.** Before acting on a big proposal, the lead sends it to
@@ -159,6 +193,8 @@ briefs add up to three.
   context.
   - **Why:** a reviewer from the author's own company tends to miss what the
     author missed. Who wrote the work decides who may review it.
+  - The builder, not the lead, fixes what that review finds (section 8). Otherwise
+    the lead's company would be reviewing its own fix.
 - The lead never skips either review. Only the owner can waive one, for one
   proposal or one diff, and the decision record or write-up says which review was
   waived, and that the owner waived it. If the reviewer cannot be reached, the work
@@ -168,6 +204,36 @@ briefs add up to three.
   model reviewed a lead's plan for a new version, it was a different set of eyes
   on exactly the work nobody else checks. A second opinion judges a plan; a red
   team attacks it, which finds the failures a judge accepts as reasonable.
+
+### Good enough, stop
+
+A reviewer told to break something will always find one more thing. These rules end
+the review of finished work, on the light path and in sensitive areas alike.
+
+- **Only a blocking finding holds the merge.** A finding from an independent review is
+  blocking only if, in use that will really happen, it:
+  - loses or damages someone's data, or cannot be reversed;
+  - opens a security or privacy hole;
+  - stops people doing the main thing the change is for; or
+  - breaks a decision the owner made or a rule in `AGENTS.md`.
+- **Everything else is a note, and notes are not fixed in this run.** The lead records
+  them together in one issue and says so in the write-up. A rare case that needs
+  several unlikely things at once is a note, unless it loses data for good.
+  - **Why:** every fix changes the work, and changed work needs another review. Fixing
+    small things is what keeps the rounds going.
+- **The lead decides which is which,** and gives the reason in the write-up for every
+  finding the reviewer called blocking and the lead did not.
+- **Two rounds at most.** The first reads the whole change. If it finds something
+  blocking, the builder fixes those findings only, and a second round, in a fresh
+  session with the `follow-up-review-prompt`, checks the fixes and what they could
+  have broken. No blocking findings in a round means the review is done.
+- **Still blocking after two rounds: stop and ask the owner** one question, with a
+  recommendation: fix it and review once more, merge with the problem written down, or
+  drop the change. In a sensitive area nothing merges with a blocking finding, or with
+  a fix no independent reviewer has read, unless the owner says so.
+- **Bringing the branch up to date with main does not start a new round** when it
+  merges without a conflict and main changed none of the files in this change. The
+  verify run and the expected checks still run again.
 
 ---
 
@@ -454,14 +520,17 @@ run what it did not run.
 ## 8. Corrections
 
 - **The lead fixes it** when the fix is small, exact and inside the brief's scope,
-  after the builder's turn has ended. The fix is recorded in the pull request
+  after the builder's turn has ended and before any independent review of the work. The fix is recorded in the pull request
   write-up. The number of findings is not the test; their nature is.
 - **The builder fixes it** when it needs real implementation or judgement. It goes
   back to the same builder session, using the correction block in
   `templates/dispatch.md`.
 - A correction without a new brief is allowed only when every item is a named file,
-  a named line and the exact change, at most five items, with no new behaviour and
-  nothing inside a sensitive area.
+  a named line and the exact change, at most five items, with no new behaviour. Inside
+  a sensitive area it is allowed only for blocking findings from an independent
+  review, because the second round reads the fix.
+- **The builder makes every fix after an independent review of its work,** however
+  small, so that the author and the reviewer never come from the same company.
 - A correction that needs paragraphs of reasoning is a new brief.
 - Do not hand-design a fix to code you cannot run, such as caching or timing logic.
   Describe the defect and let the builder design the fix.
