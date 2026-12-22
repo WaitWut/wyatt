@@ -14,6 +14,10 @@
 // Every exec uses --ignore-user-config, so the owner's own Codex settings and the tool
 // servers they list never load. On Windows the sandbox choice from the machine file is
 // passed as a setting instead, because it lives in that same file.
+//
+// The sandbox limits commands on this computer. It does not limit what runs on OpenAI's
+// side: apps connected to the owner's account (GitHub, email and so on) and web search.
+// So every session turns both off, and readEvents reports any that appear anyway.
 
 import { execFileSync } from "node:child_process";
 import { resolveShim } from "./shim.mjs";
@@ -44,12 +48,15 @@ function common({ windowsSandbox }) {
   return args;
 }
 
+/** Turns off what the sandbox cannot reach: the account's connected apps, and the web. */
+const NO_REMOTE_TOOLS = ["--disable", "apps", "-c", 'web_search="disabled"'];
+
 /** argv for an agent session. `request.role` is one of build, correct, ask, review. */
 export function sessionArgs(request) {
   const { role, model, effort, resultFile, cwd, sessionId } = request;
   if (!/^[\w.:-]+$/.test(model ?? "")) throw new Error(`Model identifier ${JSON.stringify(model)} has characters Wyatt does not pass on.`);
   if (effort && !/^[a-z]+$/.test(effort)) throw new Error(`Effort ${JSON.stringify(effort)} is not a plain word.`);
-  const shared = [...common(request), "--ignore-user-config", "--json", "--model", model];
+  const shared = [...common(request), "--ignore-user-config", ...NO_REMOTE_TOOLS, "--json", "--model", model];
   if (effort) shared.push("-c", `model_reasoning_effort="${effort}"`);
   shared.push("--output-last-message", resultFile);
   switch (role) {
@@ -78,9 +85,17 @@ export function modelsArgs({ windowsSandbox }) {
 }
 
 /**
+ * Kinds of work Codex does inside the sandbox or in its own answer. Anything else, such
+ * as a connector call, a web search or a kind added by a later version, counts as reach
+ * outside the sandbox.
+ */
+const LOCAL_ITEMS = new Set(["agent_message", "reasoning", "command_execution", "file_change", "todo_list", "error"]);
+
+/**
  * Read the JSON lines Codex printed. Lines that are not JSON (warnings) are skipped.
  * Returns every session id reported, whether a turn completed or failed, each command
- * the agent ran with its exit code and output, any errors, and the model if reported.
+ * the agent ran with its exit code and output, any errors, the model if reported, and
+ * every use of a tool that works outside the sandbox (outsideCalls), finished or not.
  */
 export function readEvents(text) {
   const sessionIds = [];
@@ -89,6 +104,7 @@ export function readEvents(text) {
   let turnFailed = false;
   const errors = [];
   const commands = [];
+  const outside = new Map();
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim().startsWith("{")) continue;
     let event;
@@ -104,9 +120,14 @@ export function readEvents(text) {
     if (typeof reported === "string") model = reported;
     if (event.type === "error" || event.type === "turn.failed") errors.push(event.message ?? event.error?.message ?? "error");
     const item = event.item;
+    // The launcher prints these names, so they are cut to plain characters on one line.
+    if (item && !LOCAL_ITEMS.has(item.type)) {
+      const what = [item.type ?? "unknown item", item.server, item.tool].filter((part) => typeof part === "string").map((part) => part.replace(/[^\w.:-]+/g, "_").slice(0, 80)).join(" ");
+      outside.set(item.id ?? `${what} ${outside.size}`, what);
+    }
     if (event.type === "item.completed" && item?.type === "command_execution") {
       commands.push({ command: String(item.command ?? ""), status: item.status, exitCode: item.exit_code, output: String(item.aggregated_output ?? "") });
     }
   }
-  return { sessionIds, model, turnCompleted, turnFailed, errors, commands };
+  return { sessionIds, model, turnCompleted, turnFailed, errors, commands, outsideCalls: [...outside.values()] };
 }

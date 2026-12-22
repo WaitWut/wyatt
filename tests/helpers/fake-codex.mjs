@@ -10,6 +10,7 @@
 //   FAKE_NO_RESULT   "1": write no result file
 //   FAKE_EXIT        exit code for sessions (default 0)
 //   FAKE_MODEL       a model to report in the events, if any
+//   FAKE_OUTSIDE     "1": report a call to a connected app, which no sandbox covers
 //   FAKE_VERIFY_EXIT exit code for a sandboxed verify command (default 0)
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -82,6 +83,7 @@ if (positional[0] === "exec") {
     const output = probeLines(profile, { snapshot: args.includes("--skip-git-repo-check") });
     emit({ type: "item.completed", item: { type: "command_execution", command: prompt.trim().split("\n").at(-1), aggregated_output: output, exit_code: 0, status: "completed" } });
   }
+  if (env.FAKE_OUTSIDE === "1") emit({ type: "item.completed", item: { id: "item_9", type: "mcp_tool_call", server: "codex_apps", tool: "github.fetch_file", status: "completed" } });
   emit(env.FAKE_TURN_FAILED === "1" ? { type: "turn.failed", error: { message: "fake failure" } } : { type: "turn.completed" });
   const resultAt = args.indexOf("--output-last-message");
   if (resultAt >= 0 && env.FAKE_NO_RESULT !== "1") {
