@@ -216,6 +216,11 @@ merged or when it needs you.
   should not start. If such an error appears, open the run's `record.json` in
   `%LOCALAPPDATA%/wyatt/runs/<run id>/` and check that its `argv` includes
   `--ignore-user-config`.
+- **"used tools outside its sandbox", outcome `isolation-failed`.** Codex called an app
+  connected to your OpenAI account, or the web, although the launcher turns both off.
+  Look at `outside_calls` in the run's `record.json` and at the calls in its
+  `events.jsonl` to see what was done. Do not use the run's work. Disconnect the app in
+  your OpenAI account if you are unsure, then run the sandbox check again.
 - **git inside the builder warns it cannot read the global ignore file.** The
   sandbox user cannot read your own git settings. The warning does not affect the
   run.

@@ -163,7 +163,16 @@ correction, question, review). It passes only if, each time, the probe could not
 write outside the worktree, into `.git` or the system temporary folder, or reach
 the network, and an environment variable the launcher removes did not reach it.
 The evidence is the probe's own output in the agent's event log, never the model's
-account of it. The launcher refuses every role until the whole check passes, and
+account of it.
+
+The sandbox covers commands on this computer. It does not cover apps connected to your
+OpenAI account, such as GitHub or email, or Codex's web search, because those run on
+OpenAI's side. The launcher turns both off for every Codex session. The check starts one
+more session that is asked to use them, and passes only if the event log shows no such
+call. That shows this session made none; it cannot prove that no other tool exists. If a
+later run does make one, it ends as `isolation-failed`, names the tools it used, and
+withdraws the proof.
+ The launcher refuses every role until the whole check passes, and
 again after an update of the agent, a change in the machine file or a new launcher.
 
 For the `claude` agent the check is different, because there is no sandbox to

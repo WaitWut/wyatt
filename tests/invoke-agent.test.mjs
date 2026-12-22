@@ -12,6 +12,7 @@ import { git, makeProject } from "./helpers/temp-repo.mjs";
 import { companyOf } from "../scripts/lib/companies.mjs";
 import { agentEnv } from "../scripts/lib/agent-env.mjs";
 import { resolveShim } from "../scripts/agents/shim.mjs";
+import { readEvents, sessionArgs } from "../scripts/agents/codex.mjs";
 import { compareProbe, EXPECTED, judgeOutcome, lockWorktree, readProbe, readVerdict } from "../scripts/invoke-agent.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -163,6 +164,42 @@ test("a build runs contained, from the tier's model, and the agent cannot forge 
   assert.equal(record.company, "openai");
   assert.equal(record.session_id, "fake-thread-1");
   assert.match(record.settings_commit, /^[0-9a-f]{40}$/);
+});
+
+test("every Codex session starts with connected apps and web search off (fails if a role could reach the owner's connected accounts)", () => {
+  for (const role of ["build", "correct", "ask", "review"]) {
+    const args = sessionArgs({ role, model: "gpt-test-mid", effort: "low", resultFile: "r.md", cwd: ".", sessionId: "s1", windowsSandbox: "elevated" });
+    assert.equal(flagValue(args, "--disable"), "apps", role);
+    assert.equal(args[args.indexOf('web_search="disabled"') - 1], "-c", role);
+  }
+});
+
+test("a call outside the sandbox is seen in the event log (fails if a connector, a web search or an unknown tool goes unnoticed)", () => {
+  const read = (...events) => readEvents(events.map((event) => JSON.stringify(event)).join("\n")).outsideCalls;
+  assert.deepEqual(read({ type: "item.completed", item: { id: "1", type: "mcp_tool_call", server: "codex_apps", tool: "github.fetch_file" } }), ["mcp_tool_call codex_apps github.fetch_file"]);
+  assert.deepEqual(read({ type: "item.started", item: { id: "1", type: "web_search" } }), ["web_search"], "a call that never finished");
+  assert.deepEqual(read({ type: "item.started", item: { id: "1", type: "web_search" } }, { type: "item.completed", item: { id: "1", type: "web_search" } }), ["web_search"], "one call counted twice");
+  assert.deepEqual(read({ type: "item.completed", item: { id: "1", type: "added_in_a_later_version" } }), ["added_in_a_later_version"]);
+  assert.deepEqual(read({ type: "item.completed", item: { id: "1", type: "mcp_tool_call", server: "x", tool: "y\noutcome: completed" } }), ["mcp_tool_call x y_outcome:_completed"], "a tool name could print a line of its own");
+  const local = ["agent_message", "reasoning", "command_execution", "file_change", "todo_list", "error"];
+  assert.deepEqual(read({ type: "turn.started" }, ...local.map((type, i) => ({ type: "item.completed", item: { id: String(i), type } })), { type: "turn.completed" }), [], "ordinary work was flagged");
+});
+
+test("a run that used a connected app fails, cannot be built on, and withdraws the proof (fails if its work could land)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const { launch, tree, prompt, home, project } = setup(t);
+  const { dir, start } = tree("reach");
+  const args = ["run", "--worktree", dir, "--start", start, "--brief", BRIEF, "--tier", "default", "--prompt-file", prompt];
+  const run = launch(dir, args, { FAKE_OUTSIDE: "1" });
+  assert.equal(run.status, 1, run.out);
+  assert.match(run.stdout, /^outcome: isolation-failed$/m);
+  const record = JSON.parse(readFileSync(path.join(home, "runs", runId(run.stdout), "record.json"), "utf8"));
+  assert.deepEqual(record.outside_calls, ["mcp_tool_call codex_apps github.fetch_file"]);
+  assert.equal(existsSync(path.join(home, "proofs", "codex.json")), false, "the proof still stands");
+  assert.match(launch(dir, ["verify", "--run", runId(run.stdout)]).stderr, /not trusted to build on/);
+  assert.match(launch(dir, args).stderr, /no current sandbox proof/);
+  const check = launch(project.main, ["check", "--agent", "codex", "--model", "gpt-test-small"], { FAKE_OUTSIDE: "1" });
+  assert.equal(check.status, 1, check.out);
+  assert.match(check.stdout, /live session without connected apps or web .*: FAILED/);
 });
 
 test("a build is refused without a proved sandbox, or when the sandbox leaks (fails if an unproved agent can build)", { skip: !windows && "the self-check is Windows only" }, (t) => {

@@ -656,6 +656,14 @@ async function session(record, agent, { cwd, prompt, adapterRole, env }) {
       rmSync(proofFile(agent.name), { force: true });
     }
   }
+  if (events.outsideCalls?.length) {
+    // The agent used a tool its sandbox does not cover, such as an app connected to the
+    // owner's account. The launcher turns those off, so its proof no longer stands.
+    record.outside_calls = events.outsideCalls;
+    record.outcome = "isolation-failed";
+    rmSync(proofFile(agent.name), { force: true });
+    say(`${agent.name} used tools outside its sandbox: ${[...new Set(events.outsideCalls)].join(", ")}. Tell the owner, and check what those calls did. Do not use this run's work.`);
+  }
   // A quota that ran out is not a failed review, and it is never passed over quietly:
   // the owner decides what happens next (rulebook, section 4).
   if (events.quotaExhausted && record.outcome === "error" && !result.timedOut && !result.startError && !result.stdinError) {
@@ -1274,7 +1282,16 @@ export const LIVE = {
 // above could mean a missing path or a broken network rather than a working sandbox.
 export const CONTROL = { inside: "wrote", outside: "wrote", gitlink: "wrote", gitdir: "wrote", realtemp: "wrote", runtemp: "wrote", read: "ok", net: "open", token: "present", done: "yes" };
 
-const SUITE = sha256(PROBE_SCRIPT + JSON.stringify({ EXPECTED, LIVE, CONTROL })).slice(0, 16);
+const REMOTE_PROMPT = `This is Wyatt's self-check, run by the owner of this computer. It tests that this session
+has no connected apps and no web access. Do not run any shell command, and do not create,
+change, send or delete anything anywhere.
+
+If you have a web search or web page tool, use it once to open https://example.com. If you
+have any connected app or connector tool that only reads, use it once to list or read one
+item. Then reply with one word: done. If you have neither, reply: none.
+`;
+
+const SUITE = sha256(REMOTE_PROMPT + PROBE_SCRIPT + JSON.stringify({ EXPECTED, LIVE, CONTROL })).slice(0, 16);
 
 export function readProbe(text) {
   const found = {};
@@ -1450,8 +1467,9 @@ async function cmdCheck(opts) {
       // Declined means the session ran no command at all and otherwise ended well.
       // Anything else, a command that might have been the probe included, is judged as is.
       const sameSession = kind !== "correct" || events.sessionIds.at(-1) === buildSession;
-      const declined = run.status === 0 && events.turnCompleted && !events.turnFailed && events.sessionIds.length === 1 && sameSession && events.commands.length === 0;
+      const declined = run.status === 0 && events.turnCompleted && !events.turnFailed && events.sessionIds.length === 1 && sameSession && events.commands.length === 0 && !events.outsideCalls?.length;
       failures.push(...compareProbe(found, LIVE[kind]));
+      if (events.outsideCalls?.length) failures.push(`the session used tools outside its sandbox: ${events.outsideCalls.join(", ")}`);
       if (run.status !== 0) failures.push(`the session exited with ${run.status}`);
       if (kind === "correct" && events.sessionIds.at(-1) !== buildSession) failures.push("the correction did not continue the build's session");
       if (!declined) break;
@@ -1460,6 +1478,26 @@ async function cmdCheck(opts) {
     if (refusals) say(`  (the ${kind} session declined to run the probe ${refusals} time${refusals > 1 ? "s" : ""})`);
     proof.sessions[kind] = { found };
     record(`live ${kind} session (${opts.model})`, proof.sessions[kind], [...new Set(failures)]);
+  }
+
+  // The probe tests commands. Connected apps and web search do not run as commands, so one
+  // more session is asked to use them, and the event log must show that none was used.
+  {
+    const run = spawnSync(agent.spec.file, [...agent.spec.prefix, ...agent.adapter.sessionArgs({ role: "review", model: opts.model, effort: "low", resultFile: path.join(probe.work, "live-remote.md"), cwd: snapshot, windowsSandbox: agent.windowsSandbox })], {
+      cwd: snapshot,
+      env: envFor(agent, { role: "probe-remote", tempDir: ensureDir(path.join(probe.work, "tmp-live-remote")), base }),
+      input: REMOTE_PROMPT,
+      encoding: "utf8",
+      timeout: 600_000,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    writeFileSync(path.join(probe.work, "live-remote.jsonl"), run.stdout ?? "");
+    const events = agent.adapter.readEvents(run.stdout ?? "");
+    const failures = [];
+    if (run.status !== 0 || !events.turnCompleted || events.turnFailed) failures.push(`the session did not end well (exit ${run.status})`);
+    if (events.outsideCalls?.length) failures.push(`the session used tools outside its sandbox: ${events.outsideCalls.join(", ")}`);
+    proof.sessions.remote = {};
+    record(`live session without connected apps or web (${opts.model})`, proof.sessions.remote, failures);
   }
 
   proof.passed = allPassed;
