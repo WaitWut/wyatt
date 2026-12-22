@@ -31,12 +31,18 @@ uses the older PowerShell built into Windows instead. Wyatt still works, so do n
 call PowerShell missing: offer 7.6 as recommended, and go on without it if the owner
 says no.
 
+If `claude --version` fails, look for `%USERPROFILE%\.local\bin\claude.exe` before
+calling it missing. Anthropic's installer puts it there but can leave the folder off
+PATH. If the file is there, do not install a second copy: offer to add that folder to
+the owner's PATH instead.
+
 ## 2. Ask once
 
 Tell the owner in a few plain lines what is there and what is missing. Then ask one
 question that covers all of these, naming each one:
 
 - installing each missing tool, by name, which accepts that tool's license terms
+- adding Claude Code's folder to PATH, if step 1 found it missing from there
 - turning on automatic updates for Wyatt, which are off by default for plugins
 
 Say that Windows may show its own permission window for some tools, and that they
@@ -56,6 +62,10 @@ npm install -g @openai/codex
 npm install -g @anthropic-ai/claude-code
 ```
 
+- **If Claude Code is only missing from PATH,** skip its npm line and run:
+  ```powershell
+  [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:USERPROFILE\.local\bin", "User")
+  ```
 - **Keep the version on the PowerShell line.** Version 7.7 and later install the
   packaged kind Codex's sandbox cannot start. If 7.6.11.0 is gone, use the newest 7.6 that
   `winget show` offers with `--installer-type wix`.

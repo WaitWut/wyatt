@@ -57,6 +57,8 @@ On the Windows computer where the work will happen, install:
    ```powershell
    irm https://claude.ai/install.ps1 | iex
    ```
+   If a new window says `claude` is not recognized, see "claude is not recognized"
+   below.
 
 ### 2. Check your tools
 
@@ -173,6 +175,12 @@ merged or when it needs you.
 
 ## If something goes wrong
 
+- **"claude is not recognized" right after installing Claude Code.** Try a new
+  PowerShell window first. If `%USERPROFILE%\.local\bin\claude.exe` exists, that
+  folder is missing from your PATH. Add it with this command, then open a new window:
+  ```powershell
+  [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:USERPROFILE\.local\bin", "User")
+  ```
 - **"No shell on the builder's machine."** You are in a cloud session. Codex runs on
   your computer, so open your app's code in the desktop app or the terminal instead.
 - **You're in a Claude Projects cloud thread.** Cloud threads run on Linux without
