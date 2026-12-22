@@ -42,7 +42,7 @@ On the Windows computer where the work will happen, install:
    Or download the 7.6 `.msi` from the PowerShell releases page on GitHub.
 4. **The GitHub command line tool** from cli.github.com. Then, in PowerShell:
    ```powershell
-   gh auth login
+   gh auth login --scopes workflow
    gh auth setup-git
    ```
    The second command lets Claude Code read a private Wyatt repository using the
@@ -72,7 +72,7 @@ each command. A good answer looks like the one on the right.
 | `git --version` | `git version 2.40` or higher |
 | `node --version` | `v20` or higher, such as `v22.11.0` |
 | `pwsh --version` | `PowerShell 7.` and a number |
-| `gh auth status` | `Logged in to github.com` with your account |
+| `gh auth status` | `Logged in to github.com` with your account, and `workflow` in the token scopes |
 | `codex --version` | A version number, not "not recognized" |
 | `claude --version` | A version number. Needed for the Claude reviewer of sensitive work, even if you use the desktop app. |
 
@@ -139,9 +139,9 @@ starting a session. In the terminal, `cd` into the folder and run `claude`.
 3. Wyatt sees there is no `wyatt.settings.json` and offers to set your app up. Say
    yes.
 4. Wyatt checks your tools and tells you what is missing.
-5. Answer its questions: what the app is, which areas are risky to change, what a
-   merge deploys, and whether to use the AI models it recommends. It recommends an
-   answer for each.
+5. Tell it what your app is, in a sentence or two. Wyatt then shows one short list of
+   what it will use, including any risky areas and which companies see your code. Say
+   yes, or say what to change.
 6. Wyatt runs a short safety check of each AI on your computer: a few short
    sessions on the cheapest model, which must pass before any AI touches your code.
 7. Say yes to the setup: Wyatt shows the files it wants to add; read the summary
@@ -164,8 +164,8 @@ pull request per brief.
    changes a file you already have without showing you the change first. Where you
    already have an `AGENTS.md` or `CLAUDE.md`, it shows you the exact lines it
    would add, keeps what you wrote, and asks about anything that conflicts.
-6. Answer the same questions as for a brand-new app. Wyatt runs the same safety
-   check.
+6. Say yes to the same short list as for a brand-new app, or change it. Wyatt runs
+   the same safety check.
 7. Say yes to the setup: read the summary and merge it yourself.
 
 If your app already keeps briefs in another folder, keep them there and point

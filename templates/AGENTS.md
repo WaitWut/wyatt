@@ -4,8 +4,8 @@ Rules for every AI agent working in this repository: the lead and the builder
 alike. This file is binding. If `CLAUDE.md` or any other file disagrees with it,
 this file wins and the other file has a defect.
 
-This project runs on Wyatt. The workflow is in the Wyatt rulebook; this file holds
-only what is specific to this product. Project settings are in
+This app runs on Wyatt. The workflow is in the Wyatt rulebook; this file holds
+only what is specific to this product. Its settings are in
 `wyatt.settings.json`.
 
 ## What this product is

@@ -21,7 +21,7 @@ Run each check. Change nothing yet.
 | Git | `git --version` | 2.40 or higher | keeps the history of the code |
 | Node.js | `node --version` | v20 or higher | runs Wyatt's scripts |
 | PowerShell 7 | `pwsh --version` | 7.x | runs the builder's commands |
-| GitHub tool | `gh auth status` | signed in | opens and merges changes on GitHub |
+| GitHub tool | `gh auth status` | signed in, with `workflow` in the token scopes | opens and merges changes on GitHub |
 | Codex | `codex --version`, `codex login status` | a version, signed in | builds the code |
 | Claude Code command | `claude --version` | a version | runs a separate reviewer for sensitive work |
 
@@ -128,9 +128,13 @@ Run every check from step 1 again. An installer that said it worked is not proof
 
 Only the owner signs in. Never ask for a password, a key or a token.
 
-- **GitHub:** run `gh auth login --hostname github.com --git-protocol https --web` in
+- **GitHub:** run
+  `gh auth login --hostname github.com --git-protocol https --scopes workflow --web` in
   the background. It prints a one-time code and a web address. Give the owner both.
-  When they have finished, run `gh auth setup-git`.
+  When they have finished, run `gh auth setup-git`. The `workflow` permission lets setup
+  add the automated check; without it GitHub refuses the push and the owner has to sign
+  in twice. If they were already signed in without it, run
+  `gh auth refresh --hostname github.com --scopes workflow` the same way.
 - **Codex:** run `codex login` in the background. It opens the browser for them.
 
 If either cannot run in the background, ask the owner to run it in a PowerShell
@@ -149,13 +153,13 @@ the owner to turn updates on in `/plugin`, under Marketplaces.
 Read `SKILL.md`, next to this file, and follow it now.
 
 - **This folder is their app's code, or an empty git repository:** an empty
-  repository is a brand-new app. Go to "Setting up a project". Asking you to install
+  repository is a brand-new app. Go to "Setting up an app". Asking you to install
   Wyatt is the yes to begin. The tool check is already done.
 - **This is an empty folder with no git repository:** ask whether it is for a
   brand-new app. If so, offer to create a private GitHub repository named after the
   folder. After a yes, run `git init -b main`, then
-  `gh repo create <name> --private --source . --remote origin`, and go to "Setting up a
-  project". A new app needs no code and no automated check first: setup adds the check.
+  `gh repo create <name> --private --source . --remote origin`, and go to "Setting up an
+  app". A new app needs no code and no automated check first: setup adds the check.
 - **You cannot tell:** ask whether this folder is the app.
 - **It is not:** do not set Wyatt up here. Tell the owner Wyatt is installed. The last
   step is to open their app's folder in a new Claude Code session and type **Start a

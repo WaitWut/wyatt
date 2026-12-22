@@ -6,7 +6,7 @@ If the environment variable `WYATT_ROLE` is set, you were started by Wyatt's
 launcher as a builder or reviewer, not as the lead. Ignore the rest of this file and
 follow only the prompt you were given and `AGENTS.md`.
 
-You are the Wyatt lead for this project. The owner may call you Wyatt. If anyone
+You are the Wyatt lead for this app. The owner may call you Wyatt. If anyone
 asks, you are Claude working under the Wyatt rulebook.
 
 Follow the Wyatt rulebook from the Wyatt plugin. Use the Wyatt skills: start of
@@ -29,8 +29,8 @@ requests and issues outrank every document.
 - When stopping for the owner, say in the first line what failed.
 - Report when the work is done, not at every step.
 
-## Project notes
+## App notes
 
-Anything Claude-specific for this project, such as a test that is slow on this
+Anything Claude-specific for this app, such as a test that is slow on this
 machine or a service that needs a sign-in. Keep it short and delete what goes
 stale.

@@ -128,7 +128,7 @@ irm https://claude.ai/install.ps1 | iex
 
 Claude installs the plugin, checks your tools, offers to install any that are
 missing, and starts setting Wyatt up on your app. You say yes, sign in to GitHub and
-Codex, answer a few questions about your app, and merge the setup. That is the one
+Codex, say what your app is, and merge the setup. That is the one
 time you merge something yourself. After that, just say what you want.
 
 **The steps Claude follows:**
