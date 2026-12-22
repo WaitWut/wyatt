@@ -2,9 +2,17 @@
 // checkout with a committed wyatt.settings.json, and helpers to run git and pwsh.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+
+/**
+ * A new temporary folder, by its full name. Windows can hand out a short form of the
+ * temporary folder (C:\Users\RUNNER~1), and git reports the long one.
+ */
+export function tempDir(prefix) {
+  return realpathSync.native(mkdtempSync(path.join(tmpdir(), prefix)));
+}
 
 export function git(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -41,7 +49,7 @@ export const BASE_SETTINGS = {
 
 /** A main checkout pushed to a bare origin, with settings committed on main. */
 export function makeProject(settings = BASE_SETTINGS, files = {}) {
-  const root = mkdtempSync(path.join(tmpdir(), "wyatt-test-"));
+  const root = tempDir("wyatt-test-");
   const origin = path.join(root, "origin.git");
   const main = path.join(root, "main");
   mkdirSync(main);
