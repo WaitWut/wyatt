@@ -185,6 +185,11 @@ merged or when it needs you.
   ```powershell
   [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:USERPROFILE\.local\bin", "User")
   ```
+- **Node.js fails to install with error 1603 or 1723, or Windows says "Part of this app
+  has been blocked".** Smart App Control, a Windows security feature, is blocking a
+  helper inside Node's installer. Leave Smart App Control on: Windows may not let you
+  turn it back on. Tell Claude: "Install Node.js from the official ZIP, using the steps
+  in Wyatt's install.md."
 - **"No shell on the builder's machine."** You are in a cloud session. Codex runs on
   your computer, so open your app's code in the desktop app or the terminal instead.
 - **You're in a Claude Projects cloud thread.** Cloud threads run on Linux without

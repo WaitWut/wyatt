@@ -36,6 +36,16 @@ calling it missing. Anthropic's installer puts it there but can leave the folder
 PATH. If the file is there, do not install a second copy: offer to add that folder to
 the owner's PATH instead.
 
+If Node.js is missing, check whether Smart App Control is on. This part of Windows
+blocks programs it cannot identify, and Node's installer uses one:
+
+```powershell
+(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy').VerifiedAndReputablePolicyState
+```
+
+`1` means it is on, so use the ZIP steps in step 3 for Node.js and say so in the
+question below. Any other answer, or none, means use winget.
+
 ## 2. Ask once
 
 Tell the owner in a few plain lines what is there and what is missing. Then ask one
@@ -81,6 +91,29 @@ npm.cmd install -g @anthropic-ai/claude-code
   ```powershell
   $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
   ```
+- **If Smart App Control is on, or Node's installer fails with 1603 or 1723,** do not
+  run the installer again: it will fail the same way. Never suggest turning Smart App
+  Control off. Use the official ZIP from nodejs.org, which is the same Node.js without
+  the installer. If the owner has not yet agreed to the ZIP, ask first:
+  ```powershell
+  $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
+  $dir = "$env:USERPROFILE\nodejs"
+  if (Test-Path $dir) { throw "$dir already exists. Look at what is in it first." }
+  $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+  $v = ((Invoke-RestMethod 'https://nodejs.org/dist/index.json') | Where-Object { $_.lts } | Select-Object -First 1).version
+  $name = "node-$v-win-$arch"; $zip = "$env:TEMP\$name.zip"
+  Invoke-WebRequest "https://nodejs.org/dist/$v/$name.zip" -OutFile $zip -UseBasicParsing
+  $line = (Invoke-RestMethod "https://nodejs.org/dist/$v/SHASUMS256.txt") -split "`n" | Where-Object { $_.Trim().EndsWith(" $name.zip") }
+  $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($zip))) -replace '-'
+  if (-not $line -or $sha -ne ($line -split '\s+')[0]) { throw "Checksum does not match. Do not use this download." }
+  & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $env:USERPROFILE
+  if ($LASTEXITCODE -ne 0) { throw "Unpacking failed." }
+  Rename-Item "$env:USERPROFILE\$name" nodejs
+  [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
+  ```
+  Tell the owner winget will not update this copy. npm then puts Codex in that same
+  `nodejs` folder instead of `%APPDATA%/npm`, so use the path
+  `(Get-Command codex.cmd).Source` prints when you write the machine file.
 - **If the Store version of PowerShell is also there,** it can still come first.
   Set `shell_dir` for codex to `C:\Program Files\PowerShell\7` when you write the
   machine file during setup.

@@ -188,7 +188,7 @@ Read the repository and fill what it already answers, then show the owner:
 - The machine file, outside the repository and never committed (see the settings
   reference). Its location is what `invoke-agent.mjs home` prints. If it does not
   exist, create it there from scratch; never copy one from another location. For Codex: `command` is where it is installed (`%APPDATA%/npm/codex.cmd` for a global
-  npm install), and `windows_sandbox` must be `elevated` to build. Read the
+  npm install, or `%USERPROFILE%/nodejs/codex.cmd` if Node.js came from the ZIP), and `windows_sandbox` must be `elevated` to build. Read the
   `sandbox` line under `[windows]` in the owner's `%USERPROFILE%/.codex/config.toml`,
   that one line only: if it says `unelevated`, tell the owner that building needs
   `elevated` and what that sets up on Windows.
