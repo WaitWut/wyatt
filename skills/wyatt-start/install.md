@@ -111,7 +111,8 @@ npm.cmd install -g @anthropic-ai/claude-code
   Rename-Item "$env:USERPROFILE\$name" nodejs
   [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$dir", "User")
   ```
-  Tell the owner winget will not update this copy. npm then puts Codex in that same
+  Tell the owner winget will not update this copy, and that replacing the folder with a
+  newer Node.js also removes Codex, which then needs installing again. npm puts Codex in that same
   `nodejs` folder instead of `%APPDATA%/npm`, so use the path
   `(Get-Command codex.cmd).Source` prints when you write the machine file.
 - **If the Store version of PowerShell is also there,** it can still come first.
