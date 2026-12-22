@@ -49,6 +49,9 @@ Say that Windows may show its own permission window for some tools, and that the
 will sign in to GitHub and Codex themselves. Wait for a clear yes. If they say yes to
 only some of it, do only that. If nothing is missing, ask only about updates.
 
+If the owner already said yes in this session to a question that named these things,
+that yes counts. Do not ask again; ask only about anything it did not name.
+
 ## 3. Install what is missing
 
 Install only what is missing or too old, one at a time, in this order:
@@ -58,14 +61,18 @@ winget install --id Git.Git -e --source winget --accept-package-agreements --acc
 winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-package-agreements --accept-source-agreements
 winget install --id Microsoft.PowerShell -e --source winget -v 7.6.11.0 --installer-type wix --accept-package-agreements --accept-source-agreements
 winget install --id GitHub.cli -e --source winget --accept-package-agreements --accept-source-agreements
-npm install -g @openai/codex
-npm install -g @anthropic-ai/claude-code
+npm.cmd install -g @openai/codex
+npm.cmd install -g @anthropic-ai/claude-code
 ```
 
 - **If Claude Code is only missing from PATH,** skip its npm line and run:
   ```powershell
   [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$env:USERPROFILE\.local\bin", "User")
   ```
+- **Keep the `.cmd`.** A new Windows PC blocks script files, so plain `npm` and
+  `codex` can fail in the PowerShell built into Windows with "running scripts is
+  disabled". Use `npm.cmd` and `codex.cmd` there, also in commands you give the owner.
+  Never change the PC's script policy for this.
 - **Keep the version on the PowerShell line.** Version 7.7 and later install the
   packaged kind Codex's sandbox cannot start. If 7.6.11.0 is gone, use the newest 7.6 that
   `winget show` offers with `--installer-type wix`.
@@ -110,6 +117,11 @@ Read `SKILL.md`, next to this file, and follow it now.
 - **This folder is their app's code, or an empty git repository:** an empty
   repository is a brand-new app. Go to "Setting up a project". Asking you to install
   Wyatt is the yes to begin. The tool check is already done.
+- **This is an empty folder with no git repository:** ask whether it is for a
+  brand-new app. If so, offer to create a private GitHub repository named after the
+  folder. After a yes, run `git init -b main`, then
+  `gh repo create <name> --private --source . --remote origin`, and go to "Setting up a
+  project". A new app needs no code and no automated check first: setup adds the check.
 - **You cannot tell:** ask whether this folder is the app.
 - **It is not:** do not set Wyatt up here. Tell the owner Wyatt is installed. The last
   step is to open their app's folder in a new Claude Code session and type **Start a

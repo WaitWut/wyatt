@@ -104,9 +104,9 @@ Projects is in beta, so details may change.
   your OpenAI or ChatGPT account.
 - Git for Windows, Node.js 20 or newer, and PowerShell 7.6.
 - The GitHub command line tool (`gh`), signed in.
-- Your app's code in a repository (repo) on GitHub, with at least one automated
-  check that runs on pull requests. A repo is the folder GitHub keeps your code and
-  its history in.
+- Your app's code in a repository (repo) on GitHub, the folder GitHub keeps your code
+  and its history in. For a brand-new app, start in an empty folder: Wyatt offers to
+  create the repo, and adds the first automated check.
 
 Only Claude Code has to be there first. Wyatt checks for the rest when you start and
 offers to install what's missing.
@@ -133,8 +133,17 @@ time you merge something yourself. After that, just say what you want.
 
 **The steps Claude follows:**
 
-1. If `git --version` fails, ask the owner before installing Git with
-   `winget install --id Git.Git -e --source winget`.
+1. Check `git`, `node`, `pwsh`, `gh` and `codex` with `--version`. If Git is there, go
+   to step 2. If not, ask the owner one question that covers installing every missing
+   tool and turning on automatic updates for Wyatt. After a yes, install Git now and
+   leave the rest for step 4:
+   ```powershell
+   winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
+   ```
+   This session does not see Git yet, so start the next commands with:
+   ```powershell
+   $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')
+   ```
 2. Run this in the shell. If `claude` is not found, use the program at the path in
    the `CLAUDE_CODE_EXECPATH` environment variable instead.
    ```

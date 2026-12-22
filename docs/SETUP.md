@@ -49,9 +49,11 @@ On the Windows computer where the work will happen, install:
    same sign-in.
 5. **Codex.** In PowerShell:
    ```powershell
-   npm install -g @openai/codex
-   codex login
+   npm.cmd install -g @openai/codex
+   codex.cmd login
    ```
+   The `.cmd` matters on a new PC: Windows blocks script files by default, so plain
+   `npm` and `codex` can fail with "running scripts is disabled".
 6. **Claude Code**, signed in on a paid Claude plan: either the Claude desktop app, or
    the terminal version, with this command in PowerShell:
    ```powershell
@@ -129,8 +131,10 @@ starting a session. In the terminal, `cd` into the folder and run `claude`.
 
 ## A brand-new app
 
-1. Create an empty repository (repo) on GitHub and clone it to your computer. A repo
-   is the folder GitHub keeps your code and its history in.
+1. Make an empty folder and open it in Claude Code. With the one-sentence install,
+   Wyatt offers to create the repository (repo) for you. By hand, create an empty repo
+   on GitHub and clone it. A repo is the folder GitHub keeps your code and its history
+   in.
 2. In Claude Code, type: **Start a Wyatt session.**
 3. Wyatt sees there is no `wyatt.settings.json` and offers to set your app up. Say
    yes.
