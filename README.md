@@ -174,7 +174,8 @@ The workflow carried more than two hundred changes from idea to shipped on
 MatchOps before it became a kit. Then a fresh AI, given nothing but the kit and
 "follow the README", set Wyatt up and ran work through the whole loop, twice: once
 on a brand-new app and once on an existing one. Those two dry runs found 46 gaps in
-the kit itself, which were fixed or tracked.
+the kit itself, and a later test of the install found 14 more. All 60 were fixed or
+tracked.
 
 ## Next levels
 
