@@ -335,3 +335,32 @@ test("the one-sentence install leads from the README to steps that exist and ask
   assert.match(install, /Never ask for a password, a key or a token/);
   assert.match(install, /Microsoft\.PowerShell .*-v 7\.6\.\d+\.0 --installer-type wix/);
 });
+
+test("one place says when a correction is allowed (fails if the dispatch template or the build skill states its own version again)", () => {
+  const rb = read("rulebook/RULEBOOK.md").replace(/\s+/g, " ");
+  assert.match(rb, /A correction without a new brief is allowed only when every item is a named file, a named line and the exact change, at most five items, with no new behaviour\. Inside a sensitive area it is allowed only for blocking findings from an independent review/);
+  const dispatch = read("templates/dispatch.md");
+  const section = dispatch.slice(dispatch.indexOf("## 2. Correcting"), dispatch.indexOf("## 3. Asking"));
+  const skill = read("skills/wyatt-build/SKILL.md");
+  const correct = skill.slice(skill.indexOf("## 4. Correct"), skill.indexOf("## 5. Land"));
+  for (const [name, text] of [["templates/dispatch.md section 2", section], ["wyatt-build section 4", correct]]) {
+    assert.match(text, /rulebook section 8/i, `${name} does not point at the rulebook`);
+    assert.doesNotMatch(text, /at\s+most\s+five|nothing\s+in\s+a\s+sensitive|only\s+for\s+blocking/i, `${name} states the rule again`);
+  }
+});
+
+test("setup replaces an older workflow only with the owner's yes (fails if the list, the diff, the history rule or the owner's own part is dropped)", () => {
+  const skill = read("skills/wyatt-start/SKILL.md");
+  const section = skill.slice(skill.indexOf("### Replacing an older workflow"), skill.indexOf("### Landing the setup")).replace(/\s+/g, " ");
+  for (const phrase of ["Show the owner one list", "Remove only what was on the list", "Show the actual diff", "Unsure which one it is: it stays", "Read these, never change them", "Keep history", "Do not change, merge or close them", "what only they can change"]) {
+    assert.ok(section.includes(phrase), `"Replacing an older workflow" lost: ${phrase}`);
+  }
+  assert.match(skill, /The one exception is an older workflow the owner agreed to replace/);
+});
+
+test("off Windows, setup only reads (fails if installing, writing or starting an agent is allowed there)", () => {
+  assert.match(read("skills/wyatt-start/SKILL.md").replace(/\s+/g, " "), /do not install anything, write or change a file, open a pull request or start an agent/);
+  const install = read("skills/wyatt-start/install.md").replace(/\s+/g, " ");
+  assert.match(install, /do not install anything, write settings or start an agent/);
+  assert.match(install, /"On a computer that is not Windows", then stop/);
+});
