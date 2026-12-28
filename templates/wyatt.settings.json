@@ -106,6 +106,7 @@
     "docs/briefs/**",
     "docs/decisions/**"
   ],
+  "lead_copy_paths": [],
   "issues": {
     "tracker": "github",
     "labels": [

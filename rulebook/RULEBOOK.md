@@ -202,6 +202,23 @@ For everything else that is big:
     - **Why:** it once assumed the builder wrote the whole branch. Whether the lead had
       written part of it was left to the lead to notice, and a model misses that about
       its own work.
+  - **When no single reviewer will do, two review it.** If every approved reviewer's company
+    wrote part of the branch, two reviewers from two companies each read the whole change.
+    The two count only together: if one does not finish, neither counts. For commits nobody
+    can account for, the owner first says yes to exactly those commits, in a decision record
+    on main, and then the same two reviews happen. Nobody's yes covers work from a run that
+    broke its isolation, or a merge of work that is not on main. The one way such a merge
+    gets a review is the owner's word, when a follow-on build starts, on which companies
+    wrote everything up to it, the merged work included.
+    - **The owner decides more here.** The lead never sets aside a finding a reviewer called
+      blocking in the files the launcher names as not only the builder's: it is fixed, or the
+      owner decides. And the merge always needs the owner's own yes.
+    - **Why:** a real branch was written by both approved companies, so nobody was allowed to
+      review it and the only way out was to waive the review. Two full reviews mean that most
+      lines get a reader from another company. A line both companies worked on has none that
+      is fully outside, which is why the owner decides at the end.
+    - It is a way out for work that is already mixed, not a permission. The lead still changes
+      nothing in work that gets an independent review, except approved wording (section 8).
   - **The reviewer sees every file the branch changes, or the review says what it did
     not see.** A file that cannot be read as text, such as a PDF, is left out only when
     the owner agrees to that version of that file, in a decision record on main. The
@@ -211,7 +228,8 @@ For everything else that is big:
       was to waive the review. Now the rest gets read, and nobody mistakes it for all.
   - **Find out early.** Every build, correction and verify run says when the branch is
     getting too large for its review or holds a file the reviewer cannot be shown. The
-    lead tells the owner then, while the work can still be split.
+    lead tells the owner then, while the work can still be split. `review --dry-run` lists
+    everything that stands in the way of a review, all at once, without starting one.
   - The builder, not the lead, fixes what that review finds (section 8). Otherwise
     the lead's company would be reviewing its own fix.
 - The lead never skips either review. Only the owner can waive one, for one
@@ -241,12 +259,14 @@ the review of finished work, on the light path and in sensitive areas alike.
   - **Why:** every fix changes the work, and changed work needs another review. Fixing
     small things is what keeps the rounds going.
 - **The lead decides which is which,** and gives the reason in the write-up for every
-  finding the reviewer called blocking and the lead did not.
+  finding the reviewer called blocking and the lead did not. The exception is work that is
+  not only the builder's, on a branch that got two reviews: there the owner decides.
 - **Two rounds at most.** The first reads the whole change. If it finds something
   blocking, the builder fixes those findings only, and a second round, in a fresh
   session with the `follow-up-review-command` and `follow-up-review-prompt`, checks the
   fixes and what they could have broken, and reads in full any file the first round was
-  not shown. No blocking findings in a round means the review is done.
+  not shown. No blocking findings in a round means the review is done. Two reviews by two
+  companies are one round, and a blocking finding in either holds the merge.
 - **Still blocking after two rounds: stop and ask the owner** one question, with a
   recommendation: fix it and review once more, merge with the problem written down, or
   drop the change. In a sensitive area nothing merges with a blocking finding, or with
@@ -402,7 +422,7 @@ Containment, on every launch:
   reach the network; and the credential variables the launcher removes from its
   environment do not reach it. The evidence is the probe's own output, never the
   model's account of it. The check runs again after every update of the agent or
-  the launcher. An agent whose only limits are permission rules it promises to
+  the launcher, and each version of the launcher keeps its own. An agent whose only limits are permission rules it promises to
   follow gets no role.
   - **Why:** rules an agent follows are not a wall. A builder runs the project's
     code, and that code runs with whatever rights the sandbox leaves it.
@@ -543,6 +563,7 @@ run what it did not run.
 
 - **The lead fixes it** when the fix is small, exact and inside the brief's scope,
   after the builder's turn has ended, and only in work that gets no independent review.
+  That includes work whose independent review the owner has waived.
   The fix is recorded in the pull request write-up. The number of findings is not the test; their nature is.
 - **The builder fixes it** when it needs real implementation or judgement. It goes
   back to the same builder session, using the correction block in
@@ -552,10 +573,37 @@ run what it did not run.
   a sensitive area it is allowed only before the first independent review, which reads
   the fix with everything else, and after that for blocking findings from an independent
   review, because the second round reads the fix.
-- **The builder makes every fix to work that gets an independent review,** before it and
+- **The owner says yes first, every time.** Before the lead makes any change itself, it
+  shows the owner the exact change in one short question, with what could go wrong, and waits
+  for the answer. One yes covers that change and nothing else. If the owner is not there to
+  ask, the change goes to the builder. Briefs, decision records and the lead's other notes
+  need no such yes.
+  - **Why:** skipping the builder saves a run and gives up a second pair of eyes. That is a
+    risk for the owner to weigh, not the lead.
+- **Wording is the one thing the lead may change in any work,** before or after an
+  independent review, in the Markdown pages the owner listed in `lead_copy_paths`. All of
+  these must hold:
+  - only plain words in the page's prose change: no settings, headings, placeholders, links,
+    markup, tables or code, and no price, number or other fact unless the owner gave that exact fact;
+  - the owner approved the exact words, old and new shown side by side. Asking for a change
+    is not approving words they have not seen;
+  - the builder's turn has ended, and the edit is a commit of its own, with nothing else in
+    it, whose message has the line `Owner-approved-wording: <date>`;
+  - verify passes again on the new commit, prints it as `wording-only:`, and every expected
+    check passes;
+  - the write-up lists the edit and says the lead made it.
+
+  It never covers legal, privacy, payment or consent wording, wherever it stands, a test, or a path
+  that is read-only or only the owner may merge. If a test holds the old words, the change
+  goes to the builder. So does every edit the launcher does not print as `wording-only:`.
+  It is strict on purpose, and it can't tell whether the new words are true: the owner can.
+  - **Why:** one reworded sentence once took a brief, a full builder run and a verify. A
+    program can check that only words moved, and the owner can judge the words.
+- **The builder makes every other fix to work that gets an independent review,** before it and
   after it, however small, so that the author and the reviewer never come from the same
   company. The lead may still add briefs and decision records. The launcher refuses to
-  review anything else the lead changed.
+  review anything else the lead changed, unless the owner accepts that exact commit
+  (section 4).
 - A correction that needs paragraphs of reasoning is a new brief.
 - Do not hand-design a fix to code you cannot run, such as caching or timing logic.
   Describe the defect and let the builder design the fix.
@@ -604,12 +652,13 @@ hold:
 5. No product, usability, security, data or architecture question is left open.
 6. The result has not drifted from the approved scope.
 7. It merges without a conflict that needs a real decision. Purely mechanical text
-   conflicts are the lead's to resolve, except in work that gets an independent review:
+   conflicts are the lead's to resolve, with the owner's quick yes (section 8), except in work that gets an independent review:
    there the builder carries the work over to the new main, and whoever wrote it before
    stays its author.
 8. No other rule needs the owner: no sensitive area without a yes for this run, no
-   always-the-owner's path, no no-deploy window, no independent review that ended
-   `partial`. A partial review always needs the owner's own yes to that merge, with the
+   always-the-owner's path, no no-deploy window, no branch that needed two reviews
+   (section 4), no independent review that ended `partial`. A review that ended
+   `one-of-two` is not a review. A partial review always needs the owner's own yes to that merge, with the
    files the reviewer did not see named in the question. A yes given for the run, or for
    leaving the files out, does not cover it.
 9. **The owner has signed off on any change people see or use**, for the commit
@@ -620,7 +669,8 @@ hold:
    one plain sentence on what changed, and asks once. Sign-off covers that one
    commit. Any later commit, including a merge from main or a conflict fix, needs
    it again, unless the only changes since are ones nobody sees or uses (tests,
-   comments); the write-up then says so and names both commits. A change with
+   comments), or wording-only commits whose exact words the owner approved (section 8);
+   the write-up then says so and names both commits. A change with
    nothing people see or use says so in the write-up.
 
 If any condition fails, the lead stops, tells the owner which one in the first line,
@@ -709,8 +759,8 @@ agent may settle. If a task depends on an open question, stop and ask.
 Each decision is its own dated file in the decisions folder
 ([`templates/decision.md`](../templates/decision.md)), recorded in the same change
 that relies on it. Nobody appends to a shared plan document. One kind goes to main
-first: the owner's yes to a review going ahead without some files (section 4), because
-the launcher reads it from there.
+first: the owner's yes to a review going ahead without some files, or with commits nobody
+can account for (section 4), because the launcher reads it from there.
 
 - **Why:** every parallel piece of work collided in the same section of the shared
   plan, once per brief.

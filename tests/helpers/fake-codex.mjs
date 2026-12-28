@@ -13,9 +13,12 @@
 //   FAKE_OUTSIDE     "1": report a call to a connected app, which no sandbox covers
 //   FAKE_WRITE       JSON { path: base64 } of files a writing session leaves in its folder.
 //                    [text, count] in place of base64 repeats the text, for a long file
+//   FAKE_VERSION     what --version prints
+//   FAKE_READ        "none": a review opens none of the changes it is given
+//   FAKE_READ_SKIP   the one change file a review does not open, such as 002.patch
 //   FAKE_VERIFY_EXIT exit code for a sandboxed verify command (default 0)
 
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const args = process.argv.slice(2);
 const env = process.env;
@@ -48,7 +51,7 @@ const seen = {
 };
 
 if (args.includes("--version")) {
-  process.stdout.write("codex-cli 9.9.9-fake\n");
+  process.stdout.write((env.FAKE_VERSION ?? "codex-cli 9.9.9-fake") + "\n");
   process.exit(0);
 }
 
@@ -87,6 +90,13 @@ if (positional[0] === "exec") {
     const profile = args.includes("read-only") ? ":read-only" : ":workspace";
     const output = probeLines(profile, { snapshot: args.includes("--skip-git-repo-check") });
     emit({ type: "item.completed", item: { type: "command_execution", command: prompt.trim().split("\n").at(-1), aggregated_output: output, exit_code: 0, status: "completed" } });
+  }
+  // A reviewer opens every change it is given, unless told which to skip.
+  const changes = ".wyatt-review/changes";
+  if (env.FAKE_READ !== "none" && existsSync(changes)) {
+    for (const name of readdirSync(changes).filter((n) => n !== env.FAKE_READ_SKIP)) {
+      emit({ type: "item.completed", item: { type: "command_execution", command: `cat ${name}`, aggregated_output: readFileSync(`${changes}/${name}`, "utf8"), exit_code: 0, status: "completed" } });
+    }
   }
   if (env.FAKE_OUTSIDE === "1") emit({ type: "item.completed", item: { id: "item_9", type: "mcp_tool_call", server: "codex_apps", tool: "github.fetch_file", status: "completed" } });
   emit(env.FAKE_TURN_FAILED === "1" ? { type: "turn.failed", error: { message: "fake failure" } } : { type: "turn.completed" });

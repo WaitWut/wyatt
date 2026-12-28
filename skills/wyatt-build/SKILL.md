@@ -127,9 +127,9 @@ and stop. Do not hand the owner commands to carry.
    usually an agent that has not proved its sandbox on this machine (run the check
    it names) or a worktree that is not locked or not clean. Never work around a
    refusal.
-7. A `review-size:` or `review-cannot-show:` line matters when the work needs the
-   independent review in section 5. Then tell the owner now, and split the work or settle
-   the file before going on.
+7. A `review-size:`, `review-cannot-show:` or `needs-two-reviews:` line matters when the
+   work needs the independent review in section 5. Then tell the owner now, and split the
+   work, settle the file or undo the commit before going on.
 
 ## 3. Review
 
@@ -160,9 +160,23 @@ Mark each finding **blocking** or **note**.
 
 ## 4. Correct
 
-- Small, exact, in scope: fix it yourself after the builder's turn has ended, and
-  record it for the write-up. Never in work that gets an independent review (section 5,
-  step 3), before that review or after it: send even a one-line fix to the builder. The
+- Wording only, in a file under `lead_copy_paths`: edit it yourself in any work, when
+  rulebook section 8 allows it. Show the owner the old and new words side by side and get
+  their yes to exactly those, commit the edit on its own after the builder's work is
+  committed, with a line `Owner-approved-wording: <date of the yes>` in its message, and run
+  verify. It must print `wording-only:` for that commit, and the lines under it must be the
+  words the owner saw. If it does not, undo the commit and
+  send the change to the builder. Never add that line without the yes.
+  Make these edits last. If the builder has to correct something afterwards, take the
+  wording commit off first, note its id, let the builder correct its own work and commit
+  that, then put the wording back with `git cherry-pick <id>` and verify again.
+  Otherwise the correction starts on your words, and nobody can say who wrote the result.
+- Small, exact, in scope: ask the owner first, with the exact change and what could go wrong
+  in one short question. On a yes, fix it yourself after the builder's turn has ended, and
+  record it for the write-up. If the owner is not there, send it to the builder.
+  Never in work that gets an independent review (section 5,
+  step 3), before that review or after it: send even a one-line fix to the builder. If the
+  owner waived that review for this diff, it is work without one. The
   launcher refuses to review a branch that holds your own edits, apart from plain `.md`
   notes under `direct_to_main_paths`. A script, a link or an agent's instructions kept
   there count as your edits.
@@ -184,17 +198,24 @@ Mark each finding **blocking** or **note**.
    the light path. Follow "Good enough, stop" in rulebook section 4:
    1. Run the `sensitive-red-team-command` and `sensitive-red-team-prompt` blocks, as
       section 4 of `templates/dispatch.md` describes. The launcher refuses unless the
-      newest verify run passed on exactly the committed content, and refuses a reviewer
-      from any author's company. A fresh session from your own company is allowed only when
-      your company wrote none of the work.
-      If it refuses because it cannot show a file, or ends `partial` or `incomplete-read`,
-      do what that section says. Never leave a file out without the owner's yes.
+      newest verify run passed on exactly the committed content. It picks a reviewer from
+      outside every author's company, or two from two companies when there is none. Run it
+      with `--dry-run` first: that lists everything in the way at once, so the owner gets
+      one question, not one after each refusal.
+      If it refuses because it cannot show a file or account for a commit, or ends
+      `partial`, `one-of-two` or `incomplete-read`, do what that section says. Never leave a
+      file out, or accept a commit, without the owner's yes.
    2. Sort every finding into blocking or note, by the rulebook's list and not by the
-      reviewer's label. Put the notes in one issue. Do not fix them.
+      reviewer's label. Put the notes in one issue. Do not fix them. On a branch that got
+      two reviews, the owner decides about a blocking finding in work that is not only the
+      builder's.
    3. Nothing blocking: the review is done. Go to step 4.
-   4. Something blocking: undo the local commit but keep the files, with
+   4. Something blocking, on a branch with commits the owner accepted after the builder's
+      last run: undo nothing, and do what section 4 of `templates/dispatch.md` says under
+      "Two reviews". Otherwise, something blocking: undo the local commit but keep the files, with
       `git -C <worktree> reset <start commit>`. This is safe only because the branch
-      has not been pushed or updated from main. Send only the blocking findings to the
+      has not been pushed or updated from main. A wording commit of yours on top is taken
+      off first and put back after, as section 4 says. Send only the blocking findings to the
       builder with the `correction-command` and `correction-prompt` blocks. Then go
       through section 3 and steps 1 and 2 again.
    5. Run one second round, with the `follow-up-review-command` and
@@ -229,7 +250,8 @@ update the branch, push, and wait for the checks again.
 Put the independent review from section 5 in the write-up: its run id, the commit it
 covers, what was blocking and what became an issue. An update from main that merged
 without a conflict and changed none of this change's files needs a new verify run and
-the checks, not a new review. After any other change to the branch, verify it and run a
+the checks, not a new review. Neither does a commit that verify prints as `wording-only:`,
+and the owner's yes to those exact words is their sign-off for it. After any other change to the branch, verify it and run a
 review round again, within the two-round limit. If the update conflicts, do not settle it
 yourself in work that needs an independent review, because the launcher will not review your
 edits: undo it with `git merge --abort`, and have the builder carry the work over in a fresh
@@ -239,6 +261,9 @@ its authors.
 **A review that ended `partial`.** Ask the owner before merging, every time, even when they
 said yes for the whole run: name each file the reviewer did not see, and say what it is.
 In a sensitive area with a single brief, put this in the one question below.
+
+**A branch that got two reviews.** The same: ask the owner before merging, every time. Name
+the commits that were not only the builder's, and any blocking finding they have to decide.
 
 **Sensitive area, single brief.** Ask one question now, in place of the start-of-run
 question and the sign-off below: show the result, name the area and what could go wrong
@@ -250,8 +275,8 @@ owner the real thing: a screenshot, a preview link or the actual output, with on
 plain sentence on what changed. Ask once, with the pop-up question tool if you have
 it. Record the answer with the full commit it covers. Sign-off covers that commit
 only: if the branch changes after it, ask again. The one exception is a later change
-nobody can see or use (tests, comments); say so in the write-up and name the two
-commits.
+nobody can see or use (tests, comments), or a wording-only commit whose exact words the
+owner approved; say so in the write-up and name the two commits.
 
 Then confirm all nine conditions in rulebook section 10, including: no
 `owner_only_merge_paths` touched, no sensitive area without this run's yes, not
@@ -290,15 +315,18 @@ changes since main, including the older work. The steps above apply except as sa
 **First, who wrote it?** The launcher has no record of the older commits, so it needs the
 owner's word. Show the owner who the commits credit and ask which companies' models wrote
 the branch. Every company that wrote any of it counts, however small its part, and a fix
-you made counts as yours. If nobody knows, stop and ask the owner what to do. Give the
+you made counts as yours. If nobody knows, stop and ask the owner what to do: they can
+accept the exact commits, with the lines a plain `dispatch-command` prints when it refuses
+them, and the branch then takes two reviews. Otherwise give the
 answer when you dispatch, with the `follow-on-dispatch-command` block: the companies, or
 `none` when people wrote it all, and the old branch's latest commit, which is the last one
-the answer covers. The launcher then picks a reviewer from none of them, and refuses if the
-settings have none. If it prints `check-with-owner:`, settle that with the owner before
+the answer covers. The launcher then picks a reviewer from none of them, or two when there is
+none. If it prints `check-with-owner:`, settle that with the owner before
 going on.
 
-With a Codex builder and a Claude reviewer, a branch Claude wrote and Codex then fixes has
-nobody left to review it. Tell the owner that before the build, not after.
+With a Codex builder and a Claude reviewer, a branch Claude wrote and Codex then fixes takes
+two reviews, one by each, and the owner's own yes to the merge (section 4 of
+`templates/dispatch.md`). Tell the owner that before the build, not after.
 
 1. **One at a time, from the bottom.** Where branches are stacked, take the lowest one all
    the way to merged before starting the next.
@@ -320,7 +348,7 @@ nobody left to review it. Tell the owner that before the build, not after.
    you an author. Undo the update with `git merge --abort`, and use a normal build on main
    instead, whose brief tells the builder to carry the old branch's work over. Dispatch it
    with `carry-over-dispatch-command` and the owner's answer, so whoever wrote the old
-   branch still can't review it. In other work, settle a purely mechanical conflict, and ask the owner about a real decision.
+   branch still can't review it. In other work, settle a purely mechanical conflict once the owner has said yes to it, and ask the owner about a real decision.
 5. **If a long log pushes the review over the size limit,** do this before the build: move
    the branch's new entries into dated files in the decisions folder and put the log back to
    main's version, in a commit of your own.
