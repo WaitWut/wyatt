@@ -36,6 +36,10 @@ Two or three sentences in plain language. Then the files:
 Anything that could not be checked, and why. Anything only the owner can check.
 Write "Nothing" only if that is true.
 
+## Changes the lead made itself
+
+None. <!-- or, for each: the commit, the exact change, "wording only" or "small fix", and when the owner said yes to it -->
+
 ## Owner sign-off
 
 Owner sign-off (changes people see or use): pending: asked on YYYY-MM-DD / given

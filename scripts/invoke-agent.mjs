@@ -81,7 +81,7 @@ import { ensureDir, homePath, loadMachine, machineFile, readJson, writeJson, wya
 import { BUILT, branchBase, isClean, isHandMerged, leadCommit, namedCompanies, plainText, printable, rawChanges, recordedAuthors, sameWork, surveyAuthors, traceAuthors } from "./lib/lineage.mjs";
 import { MATERIAL_LIMIT, acceptedCommits, approvedLines, composeWork, describe, inputMaterial, inspect, largest, mixedNotes, notAProposal, quoted, readShare, roundNotes, sortEntries, stillShown, unknownAuthorLine, workPrompt } from "./lib/material.mjs";
 import { Refusal } from "./lib/refusal.mjs";
-import { loadTrustedSettings } from "./lib/settings.mjs";
+import { loadTrustedSettings, matchesAny } from "./lib/settings.mjs";
 
 const ADAPTERS = { codex, claude, antigravity };
 const TIERS = ["mechanical", "default", "reasoning", "escalation"];
@@ -125,7 +125,19 @@ function projectContext(start) {
       "These settings are version 1. Move the project to version 2 with Wyatt setup (a setup pull request) before dispatching. The version 1 launcher, scripts/invoke-builder.ps1, is kept only to finish runs already in flight.",
     );
   }
+  checkCopyPaths(trusted);
   return { ...trusted, fingerprint: sha256(JSON.stringify(trusted.settings)).slice(0, 16) };
+}
+
+/** Refuse a list of page-copy files that lets the lead word what only the owner may merge. */
+function checkCopyPaths({ settings, mainRoot, commit }) {
+  const copy = settings.lead_copy_paths ?? [];
+  if (!Array.isArray(copy) || copy.some((glob) => typeof glob !== "string" || !glob.trim())) throw new Refusal("lead_copy_paths in the settings must be a list of paths.");
+  if (!copy.length) return;
+  const owners = settings.owner_only_merge_paths ?? [];
+  const both = copy.filter((glob) => owners.includes(glob));
+  if (!both.length && commit) both.push(...git(mainRoot, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit).split("\0").filter((file) => file && matchesAny(file, copy) && matchesAny(file, owners)));
+  if (both.length) throw new Refusal(`lead_copy_paths and owner_only_merge_paths in the settings both cover ${both.slice(0, 5).map((name) => printable(name)).join(", ")}. The lead may not word what only the owner may merge: take it out of lead_copy_paths.`);
 }
 
 /**
@@ -789,6 +801,8 @@ const mainRef = (ctx) => `refs/remotes/${ctx.settings.project?.remote || "origin
 /** Main as it was when this command started, so one command never reads two versions of it. */
 const pinnedMain = (ctx) => ctx.commit ?? mainRef(ctx);
 const leadPaths = (ctx) => ctx.settings.direct_to_main_paths ?? [];
+/** What the lead may add to a branch without becoming an author of the work. */
+const leadScope = (ctx) => ({ leadPaths: leadPaths(ctx), copyPaths: ctx.settings.lead_copy_paths ?? [], ownerPaths: ctx.settings.owner_only_merge_paths ?? [] });
 
 /** Main and the one place a branch leaves it: a red team reads everything from there. */
 function reviewBase(ctx, tip) {
@@ -824,12 +838,12 @@ const OR_ACCEPT = "Otherwise the owner has to accept that exact commit as one no
 /** Who wrote everything between main and `tip`, or a refusal naming the commit nobody can account for. */
 function authorsOf(ctx, tip, records = projectRecords(ctx)) {
   const { main } = reviewBase(ctx, tip);
-  const trace = traceAuthors(ctx.mainRoot, tip, { main, records, leadPaths: leadPaths(ctx) });
+  const trace = traceAuthors(ctx.mainRoot, tip, { main, records, ...leadScope(ctx) });
   if (trace.unexplained) {
     const { commit, why, unchecked } = trace.unexplained;
     if (unchecked) throw new Refusal(`Wyatt cannot tell who wrote commit ${commit}: ${why}. ${UNCHECKED_REMEDY}`);
     throw new Refusal(
-      `Wyatt cannot tell who wrote commit ${commit}: ${why}. A builder's work is committed as its last run left it, and the lead adds nothing outside direct_to_main_paths. If the lead changed it, undo that and send the fix to the builder. If it settles a conflict with main, undo it and have the builder carry the work over in a fresh build on main, with --earlier-tip. If the commit is from before Wyatt, ask the owner which companies' models wrote the branch, and start a follow-on build on it with --earlier-tip and --earlier-authors.`,
+      `Wyatt cannot tell who wrote commit ${commit}: ${why}. A builder's work is committed as its last run left it, and the lead adds nothing outside direct_to_main_paths except wording in lead_copy_paths. If the lead changed it, undo that and send the fix to the builder. If it settles a conflict with main, undo it and have the builder carry the work over in a fresh build on main, with --earlier-tip. If the commit is from before Wyatt, ask the owner which companies' models wrote the branch, and start a follow-on build on it with --earlier-tip and --earlier-authors.`,
     );
   }
   return trace;
@@ -843,10 +857,10 @@ function authorsOf(ctx, tip, records = projectRecords(ctx)) {
  */
 function unreviewable(ctx, start, records) {
   const { main } = reviewBase(ctx, start);
-  const { unexplained } = traceAuthors(ctx.mainRoot, start, { main, records, leadPaths: leadPaths(ctx) });
+  const { unexplained } = traceAuthors(ctx.mainRoot, start, { main, records, ...leadScope(ctx) });
   if (!unexplained) return [];
   if (unexplained.unchecked) return [`needs-two-reviews: Wyatt cannot tell who wrote commit ${unexplained.commit}: ${unexplained.why}. The build can go on. If this work needs an independent review, stop now. ${UNCHECKED_REMEDY} ${OR_ACCEPT}`];
-  if (!leadCommit(ctx.mainRoot, start, { main, records, leadPaths: leadPaths(ctx) })) authorsOf(ctx, start, records);
+  if (!leadCommit(ctx.mainRoot, start, { main, records, ...leadScope(ctx) })) authorsOf(ctx, start, records);
   return [`needs-two-reviews: commit ${unexplained.commit} is not the builder's work: ${unexplained.why}. The build can go on. If this work needs an independent review, stop now: undo that commit, or have the builder carry the work over in a fresh build on main, with --earlier-tip. ${OR_ACCEPT}`];
 }
 
@@ -889,7 +903,7 @@ function earlierAuthors(ctx, start, given, tip) {
   const missing = [...recordedAuthors(ctx.mainRoot, base, tip, records, leadPaths(ctx))].filter(([company]) => !names.includes(company));
   if (missing.length) throw new Refusal(`Wyatt's own records say ${missing.map(([company, commit]) => `${company} wrote ${commit}`).join(" and ")}. Name every author in --earlier-authors.`);
   if (!names.includes(LEAD_COMPANY)) {
-    const own = leadCommit(ctx.mainRoot, tip, { main, records, leadPaths: leadPaths(ctx) });
+    const own = leadCommit(ctx.mainRoot, tip, { main, records, ...leadScope(ctx) });
     if (own) throw new Refusal(`Commit ${own.commit} came after Wyatt started building on this branch, and ${own.why}. The lead made it or let it in, so the owner's word on the earlier work does not cover it. Undo it and send the fix to the builder, or name ${LEAD_COMPANY} in --earlier-authors too.`);
   }
   // What came after the owner's answer is accounted for like any other work.
@@ -1148,6 +1162,12 @@ const approvals = (ctx) => approvedLines(ctx.mainRoot, ctx.commit, decisionsFold
 // Past this share of a reviewer's limit, a build is told how close it is.
 const NEAR_LIMIT = 0.6;
 
+/** Name a wording edit of the lead's, for the write-up. Only the lead knows whether the owner asked for it. */
+function sayWording({ commit, files, numbers }) {
+  say(`wording-only: ${commit} changes only wording, in ${files.map((file) => quoted(file)).join(", ")}. It needs no new review. The write-up lists it, with the owner's yes to these words.`);
+  if (numbers.length) say(`check-with-owner: ${commit} also changes a number in ${numbers.map((file) => quoted(file)).join(", ")}. The owner must have given that exact fact.`);
+}
+
 /**
  * Say, while it can still be undone, that an independent review of the commits on this
  * branch would take two reviewers, or the owner's word on a commit nobody can account for.
@@ -1158,7 +1178,8 @@ function warnAboutAuthors(ctx, worktree, branch, builder) {
   try {
     const tip = git(worktree, "rev-parse", "HEAD");
     const { main, base } = reviewBase(ctx, tip);
-    const { companies, unexplained } = surveyAuthors(ctx.mainRoot, tip, { main, base, builder, records: projectRecords(ctx), leadPaths: leadPaths(ctx) });
+    const { companies, unexplained, wordings } = surveyAuthors(ctx.mainRoot, tip, { main, base, builder, records: projectRecords(ctx), ...leadScope(ctx) });
+    wordings.forEach(sayWording);
     const accepted = unexplained.length ? acceptedCommits(ctx.mainRoot, ctx.commit, decisionsFolder(ctx)) : null;
     const open = unexplained.filter((entry) => entry.never || !accepted.has(unknownAuthorLine(branch, entry.commit)));
     if (open.length) say(`needs-two-reviews: nobody can say who wrote ${open.length} commit(s) here, the newest being ${open[0].commit}: ${open[0].why}. If this work needs an independent review, run \`review --dry-run\` now: it lists what stands in the way.`);
@@ -1451,7 +1472,7 @@ async function examineWork(ctx, opts, commit, attempt) {
   if (!work.range) return work;
   // The whole change since main, and everyone who wrote it. A passed verify run does not
   // say who did.
-  const survey = await attempt(() => surveyAuthors(ctx.mainRoot, commit, { main: work.range.main, base: work.range.base, builder: run.company, records: projectRecords(ctx), leadPaths: leadPaths(ctx) }));
+  const survey = await attempt(() => surveyAuthors(ctx.mainRoot, commit, { main: work.range.main, base: work.range.base, builder: run.company, records: projectRecords(ctx), ...leadScope(ctx) }));
   if (survey) {
     work.survey = survey;
     work.authors = survey.companies;
@@ -1490,6 +1511,7 @@ function reportDryRun(ctx, { problems, reviewers, work, prompt }) {
   say("dry-run: no agent was started and no run was recorded.");
   if (work?.range) say(`compared-with: ${mainRef(ctx)} at ${work.range.main}, as last fetched`);
   if (work?.paired) for (const { commit, why, companies, earlier } of work.survey.others) say(`not-only-the-builder: ${commit}${earlier ? " and what came before it" : ""}: ${why ?? `by ${companies.join(" and ")}`}`);
+  work?.survey?.wordings.forEach(sayWording);
   for (const { fields } of reviewers) say(`reviewer: ${fields.agent}, ${fields.model ?? "no model"} (${fields.company ?? "company not approved or not known"})${reviewers.length === 2 ? ", one of two" : ""}`);
   for (const { lines } of reviewers) for (const line of lines.filter((l) => !l.startsWith("input:"))) say(line);
   for (const file of work?.sorted?.leftOut ?? []) say(`not-shown: ${describe(file)}, approved in ${quoted(file.approved_in)}`);
@@ -1629,7 +1651,10 @@ async function cmdReview(opts) {
   return finalizing(record, () => only.begin(record));
 }
 
-const sayAuthors = ({ authors, survey, unknown }) => say(`authors: ${[...authors, ...(unknown ? ["unknown for part of it"] : [])].join(", ") || "none"}${survey.stated.length ? " (includes earlier work: stated by the owner, not confirmed)" : ""}`);
+const sayAuthors = ({ authors, survey, unknown }) => {
+  survey.wordings.forEach(sayWording);
+  say(`authors: ${[...authors, ...(unknown ? ["unknown for part of it"] : [])].join(", ") || "none"}${survey.stated.length ? " (includes earlier work: stated by the owner, not confirmed)" : ""}`);
+};
 
 /**
  * Two whole reviews of the same commit that count as one, or not at all. Each has a record

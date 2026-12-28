@@ -279,6 +279,22 @@ lead asks.
 The only paths the lead may commit straight to main without a pull request.
 Normally briefs and decisions. A commit that touches anything else is refused.
 
+## lead_copy_paths
+
+Optional, empty by default. Content files where the lead may change wording itself, even in
+work that gets an independent review, such as `content/pages/*.md`. It suits an app that
+keeps its page copy in files of its own. These edits still go through the pull request, and
+each needs your yes to the exact words first (rulebook section 8).
+
+The launcher checks each such commit: the same number of lines, and the same labels,
+placeholders, links, markup and settings on each. A commit that passes is printed as
+`wording-only:` and needs no new review. A changed number is allowed but pointed out,
+because it is a fact you must have given. Anything else counts as the lead writing code.
+
+Only `.md`, `.txt`, `.json`, `.yml` and `.yaml` files count, and never a test or a file
+whose name says it holds legal or privacy wording. A file that `owner_only_merge_paths`
+also covers makes the launcher refuse the settings.
+
 ## issues
 
 Where issues live and which labels to use when capturing them.

@@ -9,6 +9,7 @@ import { GIT } from "./no-cwd-exe.mjs";
 import { isUtf8 } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
 import { matchesAny } from "./settings.mjs";
+import { compareWording, notCopyFile } from "./wording.mjs";
 
 const git = (cwd, ...args) => execFileSync(GIT, ["-c", "core.quotePath=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 });
 const isAncestor = (cwd, a, b) => spawnSync(GIT, ["merge-base", "--is-ancestor", a, b], { cwd, stdio: "ignore" }).status === 0;
@@ -142,7 +143,34 @@ function explain(repo, commit, scope) {
   return { parent: found.parent, never: true, why: "it is what a run left that broke out of its isolation" };
 }
 
-function explainOnce(repo, commit, { main, records, leadPaths }) {
+/**
+ * Whether a commit changes only wording, in files the owner lets the lead word
+ * (`copyPaths`), beside notes of the lead's: `{ files, numbers }`, with the files where a
+ * number changed. `{ why }` when every file is one of those but more than wording changed,
+ * and null when it is some other kind of commit.
+ */
+function wordingOnly(repo, changes, { leadPaths, copyPaths = [], ownerPaths = [] }) {
+  const isText = plainText(repo);
+  const rest = Object.entries(changes).filter(([file, change]) => !(isLeadNote(file, change, leadPaths) && isText(change)));
+  if (!rest.length || !rest.every(([file]) => matchesAny(file, copyPaths))) return null;
+  const numbers = [];
+  for (const [file, change] of rest) {
+    const [mode, blob, oldMode, oldBlob] = change.split(" ");
+    const no = (why) => ({ why: `it is meant as a wording edit, but in ${printable(file)} ${why}` });
+    if (matchesAny(file, ownerPaths)) return no("only the owner may merge a change (owner_only_merge_paths)");
+    const wrong = STEERS.test(file) ? "it tells an agent how to behave" : notCopyFile(file);
+    if (wrong) return no(`the lead may not edit: ${wrong}`);
+    if (mode !== "100644" || oldMode !== "100644") return no("the file is added, removed or changes its type");
+    if (!isText(change)) return no("the text is not UTF-8");
+    const text = (id) => git(repo, "cat-file", "blob", id);
+    const { why, numbers: moved } = compareWording(text(oldBlob), text(blob));
+    if (why) return no(why);
+    if (moved) numbers.push(file);
+  }
+  return { files: rest.map(([file]) => file), numbers };
+}
+
+function explainOnce(repo, commit, { main, records, leadPaths, copyPaths, ownerPaths }) {
   const [, ...parents] = git(repo, "rev-list", "--parents", "-n", "1", commit).trim().split(" ");
   const parent = parents[0];
   if (parents.length === 1) {
@@ -151,7 +179,10 @@ function explainOnce(repo, commit, { main, records, leadPaths }) {
     if (clean.length) return { parent, built: true, companies: clean.flatMap(authorsIn), stated: clean.filter((r) => r.carried_authors_stated).map((r) => r.id) };
     if (builds.some((r) => r.edited_between_runs)) return { parent, built: true, edited: true, why: "someone changed the builder's files between its runs" };
     if (builds.length) return { parent, built: true, unchecked: true, why: "it comes from a correction that never checked whether someone changed the files between the builder's runs" };
-    if (Object.entries(changesBetween(repo, parent, commit)).every(([file, change]) => isLeadNote(file, change, leadPaths) && plainText(repo)(change))) return { parent, companies: [] };
+    const changes = changesBetween(repo, parent, commit);
+    if (Object.entries(changes).every(([file, change]) => isLeadNote(file, change, leadPaths) && plainText(repo)(change))) return { parent, companies: [] };
+    const wording = wordingOnly(repo, changes, { leadPaths, copyPaths, ownerPaths });
+    if (wording) return wording.why ? { parent, why: wording.why } : { parent, companies: [], wording };
     return { parent, why: "it is not what a recorded builder run left" };
   }
   if (parents.length === 2 && isAncestor(repo, parents[1], main)) {
@@ -173,11 +204,14 @@ function handMerged(repo, commit, parents) {
  *   - what a recorded build or correction left, on the commit it started from, with
  *     nothing added outside `leadPaths` (briefs and decision records, as `.md` files);
  *   - the lead's own, touching only `leadPaths`;
+ *   - the lead's own, changing only wording in files the owner listed for that;
  *   - an update from main whose result is what git produces by itself, with no edits.
  * Anything else comes back with `why`. The owner's word covers everything below it, so the
  * walk ends there, with `earlier` set.
  */
-function* walk(repo, tip, { main, records, leadPaths = [] }) {
+function* walk(repo, tip, { leadPaths = [], ...rest }) {
+  const scope = { leadPaths, ...rest };
+  const { main, records } = scope;
   let commit = tip;
   while (commit && !isAncestor(repo, commit, main)) {
     const word = statedAt(commit, records);
@@ -186,7 +220,7 @@ function* walk(repo, tip, { main, records, leadPaths = [] }) {
       yield { commit, earlier: true, companies: word.flatMap((r) => r.earlier_authors), stated: word.map((r) => r.id) };
       return;
     }
-    const found = explain(repo, commit, { main, records, leadPaths });
+    const found = explain(repo, commit, scope);
     yield { commit, ...found };
     commit = found.parent;
   }
@@ -218,15 +252,17 @@ export function surveyAuthors(repo, tip, { base, builder, ...scope }) {
   const stated = [];
   const unexplained = [];
   const others = [];
-  for (const { commit, parent, why, never, earlier, companies: wrote = [], stated: carriedIn = [] } of walk(repo, tip, scope)) {
+  const wordings = [];
+  for (const { commit, wording, parent, why, never, earlier, companies: wrote = [], stated: carriedIn = [] } of walk(repo, tip, scope)) {
     stated.push(...carriedIn);
     wrote.forEach((company) => companies.add(company));
+    if (wording) wordings.push({ commit, ...wording });
     if (why) unexplained.push({ commit, why, ...(never ? { never } : {}) });
     if (!why && wrote.every((company) => company === builder)) continue;
     const from = earlier ? base : parent;
     others.push({ commit, earlier: Boolean(earlier), why: why ?? null, companies: [...new Set(wrote)].sort(), files: from ? Object.keys(changesBetween(repo, from, commit)) : [] });
   }
-  return { companies: [...companies].sort(), stated, unexplained, others };
+  return { companies: [...companies].sort(), stated, unexplained, others, wordings };
 }
 
 /** Companies Wyatt's own records already tie to commits between `base` and `tip`, each with one such commit. */
@@ -245,7 +281,9 @@ export function recordedAuthors(repo, base, tip, records, leadPaths = []) {
  * builder's: the lead wrote it, or let it in. The owner's word is for work from before
  * Wyatt, so it may not leave the lead's company out here.
  */
-export function leadCommit(repo, tip, { main, records, leadPaths = [] }) {
+export function leadCommit(repo, tip, { leadPaths = [], ...rest }) {
+  const scope = { leadPaths, ...rest };
+  const { main, records } = scope;
   const builds = records.filter((r) => ["build", "correct"].includes(r.role) && r.start_commit);
   const onBranch = (r) => r.branch && isAncestor(repo, tip, `refs/heads/${r.branch}`);
   // Being built on top of a run's start is not enough: a branch stacked on that one is too.
@@ -254,7 +292,7 @@ export function leadCommit(repo, tip, { main, records, leadPaths = [] }) {
   let unexplained = null;
   let commit = tip;
   while (commit && !isAncestor(repo, commit, main) && !statedAt(commit, records).length) {
-    const { parent, why, unchecked, edited, built } = explain(repo, commit, { main, records, leadPaths });
+    const { parent, why, unchecked, edited, built } = explain(repo, commit, scope);
     // What the builder left names its own branch, whatever the branch is called now.
     if (built && unexplained) return unexplained;
     if (why && !unchecked) {

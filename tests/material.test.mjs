@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { approvalLine, approvedLines, composeWork, identify, inspect, proveComplete, quoted, rebuild, sortEntries, workPrompt, readShare } from "../scripts/lib/material.mjs";
+import { compareWording, notCopyFile } from "../scripts/lib/wording.mjs";
 import { git, tempDir } from "./helpers/temp-repo.mjs";
 
 const NONE = { branch: "b", approved: new Map() };
@@ -199,4 +200,40 @@ test("the log shows how much of each file was printed (fails if one file's lines
   assert.deepEqual(share("return shared(1);\n+++ b/x\n"), [0, 0, null], "a line both files have counted for one of them");
   assert.deepEqual(share("+const first = 1;"), [0.5, 0, null]);
   assert.deepEqual(share("   12  const first = 1;\nsrc/a.mjs:13:const second = 2;", "001.patch:5:-const removed = 3;"), [1, 1, null]);
+});
+
+test("a wording edit changes words and nothing else (fails if a label, a placeholder, a link, a setting or code can change under that name)", () => {
+  const same = (before, after) => assert.equal(compareWording(before, after).why, undefined, `${JSON.stringify(before)} to ${JSON.stringify(after)}: ${compareWording(before, after).why}`);
+  const more = (before, after) => assert.ok(compareWording(before, after).why, `${JSON.stringify(before)} to ${JSON.stringify(after)} passed as wording`);
+  same("# Welcome in\n\nCome and visit us.\n", "# Good to see you\n\nCome by any time, we're friendly.\n");
+  same("intro: Pay {amount} today\n", "intro: Today you pay {amount}\n");
+  same('  "title": "Your order is ready",\n', '  "title": "We have your order ready",\n');
+  same("- See [our **hours**](/visit) first.\n", "- Look at [the **times**](/visit) before you come.\n");
+  same("line\r\nold words\r\n", "line\r\nnew words\r\n");
+  assert.deepEqual(compareWording("Open 9 to 5.\n", "Open 9 to 5 daily.\n"), { numbers: false });
+  assert.deepEqual(compareWording("Pay $25 to start.\n", "Pay $30 to start.\n"), { numbers: true }, "a changed price went unsaid");
+  for (const [before, after] of [
+    ["a\n", "a\nb\n"],
+    ["title: Welcome all\n", "heading: Welcome all\n"],
+    ["draft: true\n", "draft: false\n"],
+    ['  "color": "red",\n', '  "color": "blue",\n'],
+    ["Pay {amount} now\n", "Pay {total} now\n"],
+    ["Pay {amount} now\n", "Pay now\n"],
+    ["See [us](/visit)\n", "See [us](/shop)\n"],
+    ["See https://a.example/x\n", "See https://b.example/x\n"],
+    ["Mail a@x.example today\n", "Mail b@x.example today\n"],
+    ["Hello there\n", "Hello <b>there</b>\n"],
+    ["Hello there\n", "Hello <script>there\n"],
+    ["Run `npm test` now\n", "Run `npm start` now\n"],
+    ["```\nold words\n```\n", "```\nnew words\n```\n"],
+    ["    old words\n", "    new words\n".slice(4)],
+    ["# Title here\n", "## Title here\n"],
+    ["Some words\n", "- Some words\n"],
+    ["Some words\n", "Some \u200bwords\n"],
+    ["Some words\n", "\n"],
+    ["Some words\r\n", "Some words\n"],
+    ["same\n", "same\n"],
+  ]) more(before, after);
+  assert.equal(notCopyFile("content/pages/home.md"), null);
+  for (const file of ["src/home.ts", "content/home.mdx", "tests/home.md", "content/home.test.json", "content/privacy.md", "content/shop-terms.md", "content/compliance.md"]) assert.ok(notCopyFile(file), file);
 });

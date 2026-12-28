@@ -1437,3 +1437,49 @@ test("a check belongs to one version of the launcher, and a breach withdraws the
   assert.match(p.redTeam({ FAKE_CLAUDE_TOOL_CALL: "1" }).stdout, /^outcome: isolation-failed$/m);
   assert.deepEqual(readdirSync(proofs).filter((f) => f.startsWith("claude")), ["claude-two-0123456789abcdef.json"]);
 });
+
+test("the lead may reword listed page copy without becoming an author, and nothing else (fails if other edits ride along, or an app that lists nothing changes)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const files = { ...FILES, "content/home.md": "# Welcome in\n\nPay {amount} today.\n", "content/legal/shop.md": "Old words here.\n", "app.mjs": "export const a = 1;\n" };
+  const settings = { ...CLAUDE_REVIEW, lead_copy_paths: ["content/*.md", "app.mjs"], owner_only_merge_paths: ["content/legal/**"] };
+  const p = sensitiveProject(t, { settings, files });
+  const landed = git(p.work.dir, "rev-parse", "HEAD");
+  const edit = (changes) => {
+    git(p.work.dir, "reset", "-q", "--hard", landed);
+    for (const [file, text] of Object.entries(changes)) writeFileSync(path.join(p.work.dir, file), text);
+    const commit = commitAll(p.work.dir, "reword");
+    const verify = p.launch(p.work.dir, ["verify", "--run", p.buildId]);
+    assert.equal(verify.status, 0, verify.out);
+    return { commit, verify, review: p.redTeam() };
+  };
+  const words = "# Good to see you\n\nToday you pay {amount}.\n";
+  const ok = edit({ "content/home.md": words });
+  assert.match(ok.verify.stdout, new RegExp(`^wording-only: ${ok.commit} changes only wording, in "content/home\\.md"`, "m"));
+  assert.doesNotMatch(ok.verify.stdout, /^(?:needs-two-reviews|check-with-owner): /m);
+  assert.equal(ok.review.status, 0, ok.review.out);
+  assert.match(ok.review.stdout, /^authors: openai$/m);
+  assert.match(edit({ "content/home.md": "# Welcome in\n\nPay {amount} in 3 days.\n" }).verify.stdout, /^check-with-owner: .* a number in "content\/home\.md"/m);
+  for (const [changes, why] of [
+    [{ "content/home.md": words, "other.mjs": "x\n" }, /not what a recorded builder run left/],
+    [{ "content/home.md": "# Welcome in\n\nPay {total} today.\n" }, /meant as a wording edit, but in "content\/home\.md" line 3 changes more than wording/],
+    [{ "content/new.md": "New page.\n" }, /added, removed or changes its type/],
+    [{ "app.mjs": "export const b = 1;\n" }, /not a plain content file/],
+  ]) {
+    const { verify, review } = edit(changes);
+    assert.match(verify.stdout, /^needs-two-reviews: /m, JSON.stringify(changes));
+    assert.equal(review.status, 2, JSON.stringify(changes));
+    assert.match(review.stderr, why);
+  }
+
+  // Without the setting, or with nothing in it, a reworded line is the lead's own work.
+  for (const list of [undefined, []]) {
+    const plain = sensitiveProject(t, { settings: { ...settings, lead_copy_paths: list }, files });
+    writeFileSync(path.join(plain.work.dir, "content/home.md"), words);
+    commitAll(plain.work.dir, "reword");
+    assert.equal(plain.launch(plain.work.dir, ["verify", "--run", plain.buildId]).status, 0);
+    assert.match(plain.redTeam().stderr, /not what a recorded builder run left/);
+  }
+  for (const list of [["content/legal/**"], ["content/**"]]) {
+    const both = setup(t, { settings: { ...settings, lead_copy_paths: list }, files, proved: false });
+    assert.match(both.launch(both.project.main, ["review", "--role", "red-team", "--commit", "HEAD"]).stderr, /lead_copy_paths and owner_only_merge_paths in the settings both cover/, list[0]);
+  }
+});

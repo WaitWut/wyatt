@@ -561,6 +561,7 @@ run what it did not run.
 
 - **The lead fixes it** when the fix is small, exact and inside the brief's scope,
   after the builder's turn has ended, and only in work that gets no independent review.
+  That includes work whose independent review the owner has waived.
   The fix is recorded in the pull request write-up. The number of findings is not the test; their nature is.
 - **The builder fixes it** when it needs real implementation or judgement. It goes
   back to the same builder session, using the correction block in
@@ -570,7 +571,29 @@ run what it did not run.
   a sensitive area it is allowed only before the first independent review, which reads
   the fix with everything else, and after that for blocking findings from an independent
   review, because the second round reads the fix.
-- **The builder makes every fix to work that gets an independent review,** before it and
+- **The owner says yes first, every time.** Before the lead makes any change itself, it
+  shows the owner the exact change in one short question, with what could go wrong, and waits
+  for the answer. One yes covers that change and nothing else. If the owner is not there to
+  ask, the change goes to the builder. Briefs, decision records and the lead's other notes
+  need no such yes.
+  - **Why:** skipping the builder saves a run and gives up a second pair of eyes. That is a
+    risk for the owner to weigh, not the lead.
+- **Wording is the one thing the lead may change in any work,** before or after an
+  independent review, in the content files the owner listed in `lead_copy_paths`. All of
+  these must hold:
+  - only the words people read change: no code, settings, labels, placeholders, links or
+    markup, and no price, number or other fact unless the owner gave that exact fact;
+  - the owner asked for the change or approved the exact words;
+  - the builder's turn has ended, and the edit is a commit of its own;
+  - verify passes again on the new commit, prints it as `wording-only:`, and every expected
+    check passes;
+  - the write-up lists the edit and says the lead made it.
+
+  It never covers legal or privacy wording, a test, or a path only the owner may merge. If a
+  test holds the old words, the change goes to the builder.
+  - **Why:** one reworded sentence once took a brief, a full builder run and a verify. A
+    program can check that only words moved, and the owner can judge the words.
+- **The builder makes every other fix to work that gets an independent review,** before it and
   after it, however small, so that the author and the reviewer never come from the same
   company. The lead may still add briefs and decision records. The launcher refuses to
   review anything else the lead changed, unless the owner accepts that exact commit

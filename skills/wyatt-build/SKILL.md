@@ -160,9 +160,17 @@ Mark each finding **blocking** or **note**.
 
 ## 4. Correct
 
-- Small, exact, in scope: fix it yourself after the builder's turn has ended, and
-  record it for the write-up. Never in work that gets an independent review (section 5,
-  step 3), before that review or after it: send even a one-line fix to the builder. The
+- Wording only, in a file under `lead_copy_paths`: edit it yourself in any work, when
+  rulebook section 8 allows it. Get the owner's yes to the exact words, commit the edit on
+  its own after the builder's work is committed, and run verify. It must print
+  `wording-only:` for that commit. If it does not, undo the commit and send the change to
+  the builder.
+- Small, exact, in scope: ask the owner first, with the exact change and what could go wrong
+  in one short question. On a yes, fix it yourself after the builder's turn has ended, and
+  record it for the write-up. If the owner is not there, send it to the builder.
+  Never in work that gets an independent review (section 5,
+  step 3), before that review or after it: send even a one-line fix to the builder. If the
+  owner waived that review for this diff, it is work without one. The
   launcher refuses to review a branch that holds your own edits, apart from plain `.md`
   notes under `direct_to_main_paths`. A script, a link or an agent's instructions kept
   there count as your edits.
@@ -233,7 +241,8 @@ update the branch, push, and wait for the checks again.
 Put the independent review from section 5 in the write-up: its run id, the commit it
 covers, what was blocking and what became an issue. An update from main that merged
 without a conflict and changed none of this change's files needs a new verify run and
-the checks, not a new review. After any other change to the branch, verify it and run a
+the checks, not a new review. Neither does a commit that verify prints as `wording-only:`,
+and the owner's yes to those exact words is their sign-off for it. After any other change to the branch, verify it and run a
 review round again, within the two-round limit. If the update conflicts, do not settle it
 yourself in work that needs an independent review, because the launcher will not review your
 edits: undo it with `git merge --abort`, and have the builder carry the work over in a fresh

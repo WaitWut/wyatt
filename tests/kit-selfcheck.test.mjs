@@ -186,7 +186,7 @@ test("the light path is for small first versions only and keeps one review (fail
 });
 
 test("the author of a fix and its reviewer never share a company (fails if the lead may fix work that gets an independent review)", () => {
-  assert.match(read("rulebook/RULEBOOK.md"), /The builder makes every fix to work that gets an independent review/);
+  assert.match(read("rulebook/RULEBOOK.md"), /The builder makes every other fix to work that gets an independent review/);
   assert.match(read("skills/wyatt-build/SKILL.md"), /Never in work that gets an independent review/);
 });
 
@@ -229,7 +229,7 @@ test("the settings template parses and has every field the scripts read (fails i
   for (const key of [
     "project", "paths", "commands", "checks", "brief_checker", "agents", "builder", "review", "data_sharing",
     "read_only_paths", "builder_forbidden_paths", "sensitive_areas", "no_sensitive_areas_decision",
-    "owner_only_merge_paths", "merge_deploys", "no_deploy_windows", "direct_to_main_paths",
+    "owner_only_merge_paths", "merge_deploys", "no_deploy_windows", "direct_to_main_paths", "lead_copy_paths",
   ]) {
     assert.ok(key in settings, `settings template lost "${key}"`);
   }
@@ -387,4 +387,13 @@ test("two reviews are a way out for mixed work, not a permission (fails if the o
   for (const phrase of ["Never add one the owner did not agree to", "both start over", "--dry-run"]) assert.ok(dispatch.includes(phrase), `the dispatch template lost: ${phrase}`);
   assert.match(read("skills/wyatt-build/SKILL.md"), /\*\*A branch that got two reviews\.\*\* The same: ask the owner before merging, every time/);
   assert.match(read("templates/pr-writeup.md"), /two reviews, by/);
+});
+
+test("the lead changes nothing itself without a quick yes from the owner (fails if the question, or a limit on wording edits, is dropped)", () => {
+  const rb = read("rulebook/RULEBOOK.md").replace(/\s+/g, " ");
+  for (const phrase of ["The owner says yes first, every time", "If the owner is not there to ask, the change goes to the builder", "One yes covers that change and nothing else", "the owner asked for the change or approved the exact words", "It never covers legal or privacy wording, a test, or a path only the owner may merge"]) assert.ok(rb.includes(phrase), `the rulebook lost: ${phrase}`);
+  const skill = read("skills/wyatt-build/SKILL.md").replace(/\s+/g, " ");
+  assert.match(skill, /Small, exact, in scope: ask the owner first/);
+  assert.match(skill, /Get the owner's yes to the exact words/);
+  assert.deepEqual(JSON.parse(read("templates/wyatt.settings.json")).lead_copy_paths, [], "a project gets copy paths its owner never approved");
 });

@@ -233,6 +233,10 @@ this question.
   own device is not one by itself. Draft the exact question you will ask before merging
   work in each one.
 - **Always the owner's to merge:** legal and privacy pages if the app has them.
+- **Wording the lead may change itself:** only when the app keeps its page copy in content
+  files of its own. List those files for `lead_copy_paths`, without legal or privacy pages,
+  and say what it means: you still ask before each edit, but a reworded sentence takes no
+  builder run. Otherwise leave it empty and don't mention it.
 - **What a merge deploys:** what the deploy settings in the repository show. With no
   hosting yet, nothing.
 - **No-deploy windows:** none, unless the owner mentions one.
