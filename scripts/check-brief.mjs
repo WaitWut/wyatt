@@ -40,7 +40,7 @@ const NOT_TEXT = /\.(?:pdf|png|jpe?g|gif|webp|avif|ico|bmp|tiff?|psd|zip|gz|7z|t
 const ALWAYS_SKIP = new Set(["node_modules", ".git", "dist", ".next", "build"]);
 
 export async function checkBrief(briefPath, { root, settings }) {
-  const markdown = await readFile(path.resolve(briefPath), "utf8");
+  const markdown = (await readFile(path.resolve(briefPath), "utf8")).replace(/\r\n/g, "\n");
   const failures = [];
   const warnings = [];
   const skipped = [];
@@ -114,7 +114,7 @@ export async function checkBrief(briefPath, { root, settings }) {
   const named = [...withoutMustNotChange(section(markdown, /^##\s+Files\s*$/m) ?? "").matchAll(/`([^`\s]+)`/g)].map((m) => m[1]);
   const touched = areas.filter((area) => named.some((file) => matchesAny(file, area.paths ?? [])));
   const review = section(markdown, /^##\s+Independent review\s*$/m);
-  const answer = (label) => review?.match(new RegExp(`^\\s*-\\s+\\*\\*${label}:\\*\\*([^\\n]*(?:\\n(?!\\s*-\\s|\\s*\\n|#).*)*)`, "m"))?.[1].trim() ?? "";
+  const answer = (label) => review?.match(new RegExp(`^[ \\t]*-[ \\t]+\\*\\*${label}:\\*\\*([^\\n]*(?:\\n(?!\\s*-\\s|\\s*\\n|#).*)*)`, "m"))?.[1].trim() ?? "";
   const area = answer("Sensitive area");
   const unreadable = answer("Files a reviewer can't read as text");
   const isNone = (text) => /^none\b(?!\s*\/)/i.test(text);
@@ -219,9 +219,9 @@ function countLines(text) {
 
 /** The "Files" section without its "Must not change" bullet: what the brief may touch. */
 function withoutMustNotChange(files) {
-  const start = files.search(/^\s*-\s+\*\*Must not change:?\*\*:?/m);
+  const start = files.search(/^[ \t]*-[ \t]+\*\*Must not change:?\*\*:?/m);
   if (start === -1) return files;
-  const next = files.slice(start + 1).search(/^\s*-\s+\*\*/m);
+  const next = files.slice(start + 1).search(/^[ \t]*-[ \t]+\*\*/m);
   return files.slice(0, start) + (next === -1 ? "" : files.slice(start + 1 + next));
 }
 
@@ -245,10 +245,10 @@ function mustNotChangeText(markdown) {
   if (legacy) parts.push(legacy);
   const files = section(markdown, /^##\s+Files\s*$/m);
   if (files) {
-    const start = files.search(/^\s*-\s+\*\*Must not change:?\*\*:?/m);
+    const start = files.search(/^[ \t]*-[ \t]+\*\*Must not change:?\*\*:?/m);
     if (start !== -1) {
       const tail = files.slice(start);
-      const next = tail.slice(1).search(/^\s*-\s+\*\*/m);
+      const next = tail.slice(1).search(/^[ \t]*-[ \t]+\*\*/m);
       parts.push(next === -1 ? tail : tail.slice(0, next + 1));
     }
   }

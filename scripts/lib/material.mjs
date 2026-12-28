@@ -190,6 +190,7 @@ export function inspect(repo, from, to, { env } = {}) {
     }
     for (const [name, , id] of sides(entry)) entry[name] = name === "after" && entry.before && id === entry.oldBlob ? entry.before : side(repo, entry.file, id, sizes.get(id), env);
     const bad = [entry.after, entry.before].filter((s) => s?.type);
+    entry.hidden = ["before", "after"].filter((name) => entry[name]?.type);
     if (bad.length) {
       const warned = bad.find((s) => s.warning);
       entry.unreadable = { type: bad[0].type, size: bad[0].size, ...(warned ? { warning: warned.warning } : {}) };
@@ -208,17 +209,34 @@ export function approvalLine(branch, entry) {
   return `${MARK} branch ${quoted(branch)} ${WORDS[entry.kind]} ${quoted(entry.file)} ${entry.oldMode}->${entry.newMode} ${entry.oldBlob}->${entry.newBlob}`;
 }
 
-/** Every approval line in the decision records at `commit`, with the record that holds it. */
+/** Matching lines in the decision records at `commit`, as `[record, line]`. */
+function recordLines(repo, commit, folder, text) {
+  const args = ["grep", "-z", "-I", "-F", "--no-color", "--no-line-number", "--no-column", "--full-name", "-e", text, commit, "--", `:(top,literal)${folder}`];
+  const result = spawnSync(GIT, args, { cwd: repo, encoding: "utf8", maxBuffer: 64 * MIB });
+  if (result.status === 1 && !result.stderr) return [];
+  if (result.status !== 0) throw new Refusal(`git could not read the decision records in ${folder} on main: ${(result.stderr || result.error?.message || "").trim()}`);
+  return result.stdout
+    .split("\n")
+    .filter(Boolean)
+    .map((hit) => {
+      const [where, line = ""] = hit.split("\0");
+      return [where.slice(commit.length + 1), line.replace(/\r$/, "")];
+    })
+    .filter(([where]) => where.endsWith(".md"));
+}
+
+/**
+ * Every approval in the decision records at `commit`, with the record that holds it. The
+ * line must stand alone and unindented, in a record no later record says it replaces.
+ */
 export function approvedLines(repo, commit, folder) {
   const found = new Map();
   if (!commit) return found;
-  const args = ["grep", "-z", "-I", "-F", "--no-color", "--no-line-number", "--full-name", "-e", MARK, commit, "--", `:(top,literal)${folder}`];
-  const result = spawnSync(GIT, args, { cwd: repo, encoding: "utf8", maxBuffer: 64 * MIB });
-  if (result.status === 1 && !result.stderr) return found;
-  if (result.status !== 0) throw new Refusal(`git could not read the decision records in ${folder} on main: ${(result.stderr || result.error?.message || "").trim()}`);
-  for (const hit of result.stdout.split("\n").filter(Boolean)) {
-    const [where, line = ""] = hit.split("\0");
-    found.set(line.trim(), where.slice(commit.length + 1));
+  const replaced = new Set(
+    recordLines(repo, commit, folder, "**Replaces:**").flatMap(([where, line]) => [...line.matchAll(/[^\s`(),[\]]+\.md\b/g)].map(([name]) => path.posix.basename(name)).filter((name) => name !== path.posix.basename(where))),
+  );
+  for (const [where, line] of recordLines(repo, commit, folder, MARK)) {
+    if (line.startsWith(MARK) && !replaced.has(path.posix.basename(where))) found.set(line, where);
   }
   return found;
 }
@@ -241,10 +259,14 @@ export function sortEntries(entries, { branch, approved }) {
   return { entries, shown, leftOut, blocked };
 }
 
+/** The version of a left-out file that can still be read, if there is one: `before` or `after`. */
+export const stillShown = (entry) => ["before", "after"].find((name) => entry[name] && !entry.hidden.includes(name)) ?? null;
+
 /** One unreadable file in words: name, what it seems to be, size. */
 export function describe(entry) {
   if (entry.submodule) return `${quoted(entry.file)} (a submodule)`;
-  return `${quoted(entry.file)} (${entry.unreadable.type}, ${size(entry.unreadable.size)}, ${WORDS[entry.kind]})`;
+  const only = !entry.before || !entry.after || entry.hidden.length === 2 ? "" : entry.hidden[0] === "before" ? "; only its old version, the new one can be read" : "; only its new version, the old one can be read";
+  return `${quoted(entry.file)} (${entry.unreadable.type}, ${size(entry.unreadable.size)}, ${WORDS[entry.kind]}${only})`;
 }
 
 // ---------------------------------------------------------------- the text itself
@@ -269,6 +291,12 @@ const link = (mode) => (mode === SYMLINK ? " (a symbolic link: the text is where
 function sectionsOf(repo, entry, env) {
   const name = quoted(entry.file);
   const { before, after, oldMode, newMode } = entry;
+  // The owner agreed to leave out what cannot be read. The version that can be is shown.
+  if (entry.hidden.length) {
+    const seen = stillShown(entry);
+    const words = seen === "after" ? "after the change (its old version is not shown)" : "before the change (its new version is not shown)";
+    return [[`file ${name} ${words}, the whole file${link(seen === "after" ? newMode : oldMode)}: ${facts(entry[seen])}`, entry[seen].text]];
+  }
   if (entry.kind === "A") return [[`file ${name} added, the whole file${link(newMode)}: ${facts(after)}`, after.text]];
   if (entry.kind === "D") return [[`file ${name} deleted, the whole file as it was${link(oldMode)}: ${facts(before)}`, before.text]];
   if (entry.kind === "T") {
@@ -373,17 +401,16 @@ export function proveComplete(text, { tag, inserts, entries, leftOut }) {
       put("after", body);
     } else put(header[2] === "added" || header[2] === "after" ? "after" : "before", body);
   }
-  const out = new Set(leftOut.map((entry) => entry.file));
+  const out = new Map(leftOut.map((entry) => [entry.file, entry.hidden ?? []]));
   for (const entry of entries) {
     const versions = seen.get(entry.file);
-    if (out.has(entry.file)) {
-      if (versions) throw fail(`${quoted(entry.file)} was to be left out, but is in it`);
-      out.delete(entry.file);
-      continue;
-    }
+    const hidden = out.get(entry.file) ?? [];
+    if (hidden.some((name) => versions && name in versions)) throw fail(`${quoted(entry.file)} was to be left out, but is in it`);
+    out.delete(entry.file);
+    if (!versions && hidden.length && !stillShown(entry)) continue;
     if (!versions) throw fail(`${quoted(entry.file)} is missing`);
     for (const [name, mode, id] of [["before", entry.oldMode, entry.oldBlob], ["after", entry.newMode, entry.newBlob]]) {
-      const there = mode !== "000000";
+      const there = mode !== "000000" && !hidden.includes(name);
       if (there !== name in versions) throw fail(`${quoted(entry.file)} lacks a version, or has one too many`);
       if (there && blobId(versions[name], id) !== id) throw fail(`${quoted(entry.file)} differs from what git holds`);
     }
@@ -409,10 +436,11 @@ export function composeWork(repo, { entries, shown, leftOut }, { from, to, env }
   const parts = [
     begins(tag),
     `----- ${tag} manifest: ${entries.length} files changed from ${from} to ${to} -----`,
-    ...entries.map((entry) => `${entry.kind} ${entry.oldMode}->${entry.newMode} ${quoted(entry.file)}${leftOut.some((e) => e.file === entry.file) ? " (NOT SHOWN)" : ""}`),
+    ...entries.map((entry) => `${entry.kind} ${entry.oldMode}->${entry.newMode} ${quoted(entry.file)}${leftOut.some((e) => e.file === entry.file) ? " (NOT SHOWN, or not in full)" : ""}`),
   ];
   const sizes = [];
-  for (const entry of shown) {
+  const parted = leftOut.filter(stillShown);
+  for (const entry of [...shown, ...parted]) {
     if (entry.before?.huge || entry.after?.huge) {
       // Never built: even at three bytes a character it is over every limit.
       sizes.push({ file: entry.file, length: Math.floor(Math.max(entry.before?.size ?? 0, entry.after?.size ?? 0) / 3) });
@@ -424,7 +452,7 @@ export function composeWork(repo, { entries, shown, leftOut }, { from, to, env }
   }
   parts.push(finish(tag));
   const text = parts.join("\n");
-  const huge = shown.filter((entry) => entry.before?.huge || entry.after?.huge).map((entry) => entry.file);
+  const huge = [...shown, ...parted].filter((entry) => entry.before?.huge || entry.after?.huge).map((entry) => entry.file);
   return { tag, text, length: text.length + sizes.filter((s) => huge.includes(s.file)).reduce((sum, s) => sum + s.length, 0), sizes: sizes.sort((a, b) => b.length - a.length), huge: huge.length > 0 };
 }
 
@@ -452,7 +480,7 @@ function notes({ tag, count, leftOut, earlier }) {
     "- You see only the files this change touches. Code elsewhere that uses them is not here. Where a finding depends on it, say so.",
   ];
   if (leftOut.length) {
-    lines.push(`- NOT SHOWN: the owner agreed to leave out ${leftOut.length} changed file(s) that cannot be read as text. Do not guess what is in them. Name each one in your reply as something you could not judge:`);
+    lines.push(`- NOT SHOWN: the owner agreed to leave out what cannot be read as text in ${leftOut.length} changed file(s). Where one version of a file can be read, that version is in the material. Do not guess what is in the rest. Name each one in your reply as something you could not judge:`);
     lines.push(...leftOut.map((entry) => `    ${describe(entry)}`));
   }
   lines.push(...roundNotes(earlier));
@@ -479,7 +507,7 @@ export function workPrompt(repo, sorted, { from, to, branch, instructions, limit
   const problems = [];
   if (!sorted.entries.length) throw new Refusal(`There is no change from ${from} to ${to}, so there is nothing to red-team.`);
   if (sorted.blocked.length) problems.push(blockedMessage(sorted.blocked, branch));
-  else if (!sorted.shown.length) throw new Refusal("Every file this branch changes would be left out, so there is nothing to review. The owner checks these files, or waives this review.");
+  else if (!sorted.shown.length && !sorted.leftOut.some(stillShown)) throw new Refusal("Every file this branch changes would be left out, so there is nothing to review. The owner checks these files, or waives this review.");
   const work = composeWork(repo, sorted, { from, to });
   const first = work.text.indexOf("\n") + 1;
   const { text: material, codes, inserts } = work.huge ? { text: "", codes: [], inserts: [] } : addCodes(work.text, work.tag, { from: first, to: work.text.lastIndexOf(finish(work.tag)) });
@@ -510,9 +538,16 @@ export function workPrompt(repo, sorted, { from, to, branch, instructions, limit
 
 // ---------------------------------------------------------------- proposals
 
-/** Whether text is a set of code changes rather than a plan. */
-export function looksLikeDiff(name, text) {
-  return /\.(?:diff|patch)$/i.test(name) || /^(?:diff --git |--- .*\r?\n\+\+\+ .*\r?\n@@ )/m.test(text);
+/**
+ * Why a file is not a proposal, or null: it holds code changes, or an encoding nobody
+ * checked for them. It catches a diff pasted by habit, not one disguised on purpose.
+ */
+export function notAProposal(name, bytes) {
+  if (identify(name, bytes).type === "UTF-16 text") return "is UTF-16 text. Save it as UTF-8";
+  const lead = "^[ \\t>]*";
+  const diff = new RegExp(`${lead}(?:diff --git |@@ -\\d+(?:,\\d+)? \\+\\d+(?:,\\d+)? @@|--- .*\\r?\\n[ \\t>]*\\+\\+\\+ )`, "m");
+  if (!/\.(?:diff|patch)$/i.test(name) && !diff.test(bytes.toString("utf8"))) return null;
+  return "holds a set of code changes, not a proposal. Finished work is reviewed with --role red-team and --builder-run, which checks who wrote it and what was left out. In a proposal, describe the change in words or show the new code";
 }
 
 /**

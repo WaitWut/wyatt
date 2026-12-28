@@ -708,7 +708,9 @@ agent may settle. If a task depends on an open question, stop and ask.
 
 Each decision is its own dated file in the decisions folder
 ([`templates/decision.md`](../templates/decision.md)), recorded in the same change
-that relies on it. Nobody appends to a shared plan document.
+that relies on it. Nobody appends to a shared plan document. One kind goes to main
+first: the owner's yes to a review going ahead without some files (section 4), because
+the launcher reads it from there.
 
 - **Why:** every parallel piece of work collided in the same section of the shared
   plan, once per brief.

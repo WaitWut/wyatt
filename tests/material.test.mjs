@@ -99,7 +99,7 @@ test("the text is checked against git before it is sent (fails if a missing, dou
   assert.throws(prove(text.replace("+2", "+3")), /differs from what git holds/);
   assert.throws(prove(text.replace("-two", "-too")), /differs from what git holds/, "the old side was not checked");
   assert.throws(prove(text, { entries: sorted.entries.slice(1) }), /did not change/);
-  assert.throws(prove(text, { leftOut: [sorted.entries[0]] }), /was to be left out/);
+  assert.throws(prove(text, { leftOut: [{ ...sorted.entries[0], hidden: ["after"] }] }), /was to be left out/);
   assert.throws(prove(text, { leftOut: [{ file: "z.txt" }] }), /did not change/);
   assert.throws(prove(text, { inserts: ["<<gone>>"] }), /reading code/);
   assert.equal(rebuild("not a hunk\n a"), null);
@@ -129,6 +129,21 @@ test("what a file seems to be, and what the owner should hear first (fails if a 
   assert.equal(quoted("a\u202eb\n.txt"), '"a\\u202eb\\n.txt"', "a name could hide or forge part of a line");
 });
 
+test("the readable version of a file is shown even when its other version was left out (fails if new text hides behind an old file)", (t) => {
+  const latin = Buffer.from("caf\xe9 old\n", "latin1");
+  const { dir, commits: [from, to] } = history(t, { "to.txt": latin, "gone.txt": "readable before\n" }, { "to.txt": "caf\u00e9 new\n", "gone.txt": "\u0000now binary" });
+  const entries = inspect(dir, from, to);
+  const approved = new Map(entries.map((entry) => [approvalLine("b", entry), "docs/decisions/x.md"]));
+  const { prompt: text } = prompt(dir, from, to, { approved });
+  assert.match(text, /file "to\.txt" after the change \(its old version is not shown\)[^\n]*\ncaf\u00e9 new\n/);
+  assert.match(text, /file "gone\.txt" before the change \(its new version is not shown\)[^\n]*\nreadable before\n/);
+  assert.match(text, /"to\.txt" \(text that is not UTF-8, 9 bytes, changed; only its old version, the new one can be read\)/);
+  assert.doesNotMatch(text, /now binary/);
+  const sorted = sortEntries(entries, { branch: "b", approved });
+  const { text: work, tag } = composeWork(dir, sorted, { from, to });
+  assert.throws(() => proveComplete(work.replace("caf\u00e9 new", "cafe new"), { tag, inserts: [], ...sorted }), /differs from what git holds/);
+});
+
 test("an approval covers one version of one file, and never a submodule (fails if the file can change after the owner agreed)", (t) => {
   const { dir, commits: [from, first, second] } = history(t, { "docs/decisions/x.md": "x\n" }, { "a.bin": "\u0000one" }, { "a.bin": "\u0000two" });
   const [entry] = inspect(dir, from, first);
@@ -142,6 +157,14 @@ test("an approval covers one version of one file, and never a submodule (fails i
   assert.equal(sortEntries(inspect(dir, from, second), { branch: "b", approved }).blocked.length, 1, "the file changed, and the old approval still counted");
   assert.equal(sortEntries(inspect(dir, first, second), { branch: "b", approved }).blocked.length, 1);
   assert.equal(approvedLines(dir, first, "docs/decisions").size, 0);
+  // A project's own git settings, and a later record that takes the approval back.
+  git(dir, "config", "grep.column", "true");
+  git(dir, "config", "grep.lineNumber", "true");
+  assert.equal(approvedLines(dir, git(dir, "rev-parse", "HEAD"), "docs/decisions").size, 1);
+  writeFileSync(path.join(dir, "docs/decisions/y.md"), "**Replaces:** `docs/decisions/x.md`\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "-qm", "take it back");
+  assert.equal(approvedLines(dir, git(dir, "rev-parse", "HEAD"), "docs/decisions").size, 0, "a replaced record still approved");
   assert.equal(approvedLines(dir, null, "docs/decisions").size, 0);
 
   git(dir, "update-index", "--add", "--cacheinfo", `160000,${first},vendor`);

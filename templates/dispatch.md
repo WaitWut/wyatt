@@ -94,7 +94,7 @@ that neither it, {agents_file} nor {decisions} settles, do not choose one. Stop 
 report the gap. Do the same when two requirements in the brief cannot both hold.
 Never edit anything under: {read_only_paths} {builder_forbidden_paths}.
 
-Every file you create or change must be UTF-8 without a byte order mark and end
+Every text file you create or change must be UTF-8 without a byte order mark and end
 with a newline. Check this before you finish.
 
 When the change is in place, run `{format}` and then `{verify}`, each as a
@@ -248,7 +248,7 @@ branch tip's content. It checks that `{branch}` builds on the run's start commit
 makes the diff itself from where the branch meets main to the branch tip, and
 refuses a reviewer from any author's company. It also refuses when a commit since main is
 not a builder run's own work, an update from main without edits, or the lead's change to
-`direct_to_main_paths`. A reviewer that reads files finds
+plain `.md` notes in `direct_to_main_paths`. A reviewer that reads files finds
 that diff at `.wyatt-review/builder-diff.patch`; a reviewer with no tools gets it
 in its prompt. The lead's company is allowed when it wrote none of the work, always in a
 fresh session. The launcher uses `review.sensitive_red_team` from the settings when that is
@@ -267,7 +267,9 @@ these outcomes besides `completed`:
   `WYATT-NOT-SHOWN:` lines the launcher printed, unchanged, into a decision record
   that says the owner agreed and when. Push it to main, fetch, and run the review again.
   Each line covers one version of one file on one branch, so a changed file needs a new
-  yes. Never add a line the owner did not agree to. A file that can be read as text, or a
+  yes. A record that a later one says it replaces no longer counts. Where one version of a
+  file can be read, the reviewer still gets that version. Never add a line the owner did
+  not agree to. A file that can be read as text, or a
   submodule, cannot be left out.
 - **`partial`.** The reviewer read everything except the files the owner agreed to leave
   out, which the `not-shown:` lines name. It is not a full review: the write-up lists those

@@ -35,14 +35,14 @@ export function branchBase(repo, mainRef, tip, called = mainRef) {
   return { main, base: bases[0] };
 }
 
-/** Git's raw, NUL-separated diff as `{ path: "mode blob" }`: what each changed file became. */
+/** Git's raw, NUL-separated diff as `{ path: "mode blob old-mode" }`: what each changed file became, and was. */
 export function rawChanges(raw) {
   const parts = raw.split("\0").filter(Boolean);
   // No prototype, so a file named `__proto__` is an entry like any other.
   const changes = Object.create(null);
   for (let i = 0; i + 1 < parts.length; i += 2) {
-    const [, mode, , blob] = parts[i].split(" ");
-    changes[parts[i + 1]] = `${mode} ${blob}`;
+    const [oldMode, mode, , blob] = parts[i].replace(/^:/, "").split(" ");
+    changes[parts[i + 1]] = `${mode} ${blob} ${oldMode}`;
   }
   return changes;
 }
@@ -58,13 +58,15 @@ const STEERS = /(?:^|\/)(?:\.[^/]*(?:\/|$)|(?:agents|claude|gemini|skill|copilot
  * instructions kept in the same folder is work like any other.
  */
 export function isLeadNote(file, change, leadPaths) {
-  const mode = change.split(" ")[0];
-  return matchesAny(file, leadPaths) && file.endsWith(".md") && !STEERS.test(file) && (mode === "100644" || mode === "000000");
+  // Both what it is and what it was: removing a script is not a note either. Records made by
+  // an older launcher lack the old mode; the commit they are compared with has it.
+  const [mode, , oldMode = "000000"] = change.split(" ");
+  return matchesAny(file, leadPaths) && file.endsWith(".md") && !STEERS.test(file) && [mode, oldMode].every((m) => m === "100644" || m === "000000");
 }
 
 /** Whether two sets of changes are the same once the lead's own paths are left out. */
 export function sameWork(a, b, leadPaths) {
-  const key = (changes) => JSON.stringify(Object.entries(changes).filter(([file, change]) => !isLeadNote(file, change, leadPaths)).sort(([x], [y]) => (x < y ? -1 : 1)));
+  const key = (changes) => JSON.stringify(Object.entries(changes).filter(([file, change]) => !isLeadNote(file, change, leadPaths)).map(([file, change]) => [file, change.split(" ").slice(0, 2)]).sort(([x], [y]) => (x < y ? -1 : 1)));
   return key(a) === key(b);
 }
 

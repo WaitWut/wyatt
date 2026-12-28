@@ -238,7 +238,7 @@ export function readEvents(text) {
   // The report must be what the model said, to its end, and all of it is kept.
   if (finalText !== null && turnCompleted) {
     const flat = (value) => value.replace(/\s+/g, " ").trim();
-    if (flat(said.join("")).endsWith(flat(finalText))) finalText = said.join("\n\n");
+    if (flat(finalText) && flat(said.join("")).endsWith(flat(finalText))) finalText = said.join("\n\n");
     else {
       turnFailed = true;
       errors.push("the final report is not what the model answered");

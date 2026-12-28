@@ -140,7 +140,7 @@ In this order, against the brief:
    and the full start commit you wrote down. Anything it marks blocking (a builder commit, anything staged, a change
    to a read-only or forbidden path or to the files that steer agents) stops the
    review: report it to the owner. Compare its file list with the headings the
-   builder claims, and read every new file in full. Check that each new or changed file ends with a
+   builder claims, and read every new file in full. Check that each new or changed text file ends with a
    newline and has no byte order mark; builders often miss both.
 3. The whole diff.
 4. The tests, on their own. For each: what change would make it fail? Prove the
@@ -163,8 +163,9 @@ Mark each finding **blocking** or **note**.
 - Small, exact, in scope: fix it yourself after the builder's turn has ended, and
   record it for the write-up. Never in work that gets an independent review (section 5,
   step 3), before that review or after it: send even a one-line fix to the builder. The
-  launcher refuses to review a branch that holds your own edits, apart from files under
-  `direct_to_main_paths`.
+  launcher refuses to review a branch that holds your own edits, apart from plain `.md`
+  notes under `direct_to_main_paths`. A script, a link or an agent's instructions kept
+  there count as your edits.
 - Needs implementation or judgement: send it back to the same session with the
   `correction-command` and `correction-prompt` blocks, if rulebook section 8 allows a
   correction here. If it does not: a new brief.

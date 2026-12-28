@@ -73,7 +73,7 @@ import { agentEnv } from "./lib/agent-env.mjs";
 import { COMPANIES, LEAD_COMPANY, companyOf } from "./lib/companies.mjs";
 import { ensureDir, homePath, loadMachine, machineFile, readJson, writeJson, wyattHome } from "./lib/home.mjs";
 import { BUILT, branchBase, isClean, isHandMerged, leadCommit, namedCompanies, printable, rawChanges, recordedAuthors, sameWork, traceAuthors } from "./lib/lineage.mjs";
-import { MATERIAL_LIMIT, approvedLines, composeWork, describe, inputMaterial, inspect, largest, looksLikeDiff, quoted, roundNotes, sortEntries, workPrompt } from "./lib/material.mjs";
+import { MATERIAL_LIMIT, approvedLines, composeWork, describe, inputMaterial, inspect, largest, notAProposal, quoted, roundNotes, sortEntries, stillShown, workPrompt } from "./lib/material.mjs";
 import { Refusal } from "./lib/refusal.mjs";
 import { loadTrustedSettings } from "./lib/settings.mjs";
 
@@ -631,6 +631,10 @@ const CHARS_PER_TOKEN_AT_MOST = 16;
 export function unreadPart({ codes, length }, events, answer) {
   const missing = codes.flatMap((code, i) => (answer.includes(code) ? [] : [i + 1]));
   if (missing.length) return `the reply lacks reading code(s) ${missing.join(", ")} of ${codes.length}`;
+  const lines = answer.split(/\r?\n/);
+  const isCodes = (line) => /^\W*WYATT-CODES\b/.test(line);
+  if (!lines.some((line) => isCodes(line) && (line.match(/\b[0-9a-f]{8}\b/g) ?? []).join() === codes.join())) return "the reply has no WYATT-CODES line with every reading code in order";
+  if (!lines.some((line) => !isCodes(line) && /\w/.test(line))) return "the reply holds the reading codes and no review";
   if (!(events.inputTokens >= length / CHARS_PER_TOKEN_AT_MOST)) return `the session reports ${events.inputTokens ?? "no count of"} input tokens for a prompt of ${length} characters`;
   return null;
 }
@@ -1145,7 +1149,11 @@ function warnAboutReview(ctx, worktree, branch, company) {
   } catch (error) {
     say(`review-size: could not be measured: ${printable(error.message, 300)}. The run is not affected.`);
   } finally {
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+    try {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Harmless to keep, and no reason to fail a run that is over.
+    }
   }
 }
 
@@ -1158,9 +1166,12 @@ function earlierRound(ctx, id, { lineage, branch }) {
   if (record.role !== "red-team" || !record.builder_run || !samePath(record.project, ctx.mainRoot)) throw new Refusal(`--after-review ${id} is not a red team of a builder's work in this project.`);
   if (!["completed", "partial"].includes(record.outcome)) throw new Refusal(`--after-review ${id} ended "${record.outcome}", so it is no first round to follow. Run a first round, with the sensitive-red-team-prompt.`);
   if (!Array.isArray(record.review_files)) throw new Refusal(`--after-review ${id} was made by an older launcher, which did not record what it showed. Run a first round, with the sensitive-red-team-prompt.`);
-  if (record.lineage !== lineage && record.branch !== branch) throw new Refusal(`--after-review ${id} reviewed other work (${record.branch}), not this branch.`);
+  if (record.lineage !== lineage || record.branch !== branch) throw new Refusal(`--after-review ${id} reviewed other work (${record.branch}, build ${record.lineage}), not this build. Run a first round, with the sensitive-red-team-prompt.`);
+  const round = (record.round ?? 1) + 1;
+  if (round > 2) say(`round: ${round}. The rulebook allows two rounds. A further one needs the owner's yes first.`);
   const before = new Map(record.review_files.filter((file) => file.shown).map((file) => [file.file, file]));
   return (shown) => ({
+    round,
     unseen: shown.filter((entry) => !before.has(entry.file)).map((entry) => entry.file),
     changed: shown.filter((entry) => before.has(entry.file) && (before.get(entry.file).now !== entry.newBlob || before.get(entry.file).mode !== entry.newMode)).map((entry) => entry.file),
   });
@@ -1250,14 +1261,15 @@ async function cmdReview(opts) {
     if (!gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", commit, pinnedMain(ctx))) {
       throw new Refusal(`${commit} is not on ${mainRef(ctx)}, so this would review unmerged work without checking who wrote it. For a builder's work, use --role red-team with --builder-run. For a proposal, name a commit that is on main, pushed and fetched.`);
     }
-    for (const input of opts.input) {
-      let text;
+    for (const input of [opts["prompt-file"], ...opts.input].filter(Boolean)) {
+      let bytes;
       try {
-        text = readFileSync(input, "utf8");
+        bytes = readFileSync(input);
       } catch (error) {
         throw new Refusal(`Cannot read the input ${input}: ${error.message}`);
       }
-      if (looksLikeDiff(path.basename(input), text)) throw new Refusal(`The input ${path.basename(input)} is a set of code changes, not a proposal. Finished work is reviewed with --role red-team and --builder-run, which checks who wrote it and what was left out. In a proposal, describe the change in words or show the new code.`);
+      const why = notAProposal(path.basename(input), bytes);
+      if (why) throw new Refusal(`The ${input === opts["prompt-file"] ? "prompt" : "input"} ${path.basename(input)} ${why}.`);
     }
   }
   const prompt = readPrompt(opts["prompt-file"]);
@@ -1294,9 +1306,10 @@ async function cmdReview(opts) {
     let sorted = null;
     if (builderRun) {
       sorted = sortEntries(inspect(ctx.mainRoot, range.base, commit), { branch: builderRun.branch, approved: approvals(ctx) });
-      earlier &&= earlier(agent.adapter.noTools ? sorted.shown : [...sorted.shown, ...sorted.blocked]);
+      earlier &&= earlier([...sorted.shown, ...sorted.leftOut.filter(stillShown), ...(agent.adapter.noTools ? [] : sorted.blocked)]);
+      record.round = earlier?.round ?? 1;
       record.not_shown = sorted.leftOut.map((entry) => ({ file: entry.file, described: describe(entry), approved_in: entry.approved_in, before: entry.oldBlob, now: entry.newBlob }));
-      record.review_files = sorted.entries.map((entry) => ({ file: entry.file, kind: entry.kind, now: entry.newBlob, mode: entry.newMode, shown: !sorted.leftOut.some((e) => e.file === entry.file) }));
+      record.review_files = sorted.entries.map((entry) => ({ file: entry.file, kind: entry.kind, now: entry.newBlob, mode: entry.newMode, shown: !sorted.leftOut.some((e) => e.file === entry.file && !stillShown(e)) }));
     }
     if (agent.adapter.noTools) {
       // Nothing to read: the work goes in the prompt, and the session starts in an
@@ -1338,11 +1351,20 @@ async function cmdReview(opts) {
       if (!sorted.entries.length) throw new Refusal(`There is no change from ${range.base} to ${commit}, so there is nothing to red-team.`);
       // What the owner approved leaving out is left out here too: not in the snapshot, not in the diff.
       const leftOut = sorted.leftOut;
-      if (leftOut.length === sorted.entries.length) throw new Refusal("Every file this branch changes would be left out, so there is nothing to review. The owner checks these files, or waives this review.");
-      for (const entry of leftOut) rmSync(path.join(snapshot, entry.file), { force: true });
+      if (leftOut.length === sorted.entries.length && !leftOut.some(stillShown)) throw new Refusal("Every file this branch changes would be left out, so there is nothing to review. The owner checks these files, or waives this review.");
+      for (const [i, entry] of leftOut.entries()) {
+        // Only what the commit really holds is there to remove. A deleted file's folder may
+        // be a link by now, and removing through it would reach outside the snapshot.
+        if (entry.hidden.includes("after")) rmSync(path.join(snapshot, entry.file), { force: true });
+        if (stillShown(entry) !== "before") continue;
+        ensureDir(reviewDir);
+        writeFileSync(path.join(reviewDir, `old-version-${i + 1}.txt`), entry.before.text);
+        say(`input: .wyatt-review/old-version-${i + 1}.txt`);
+        entry.old_at = `.wyatt-review/old-version-${i + 1}.txt`;
+      }
       for (const entry of sorted.blocked) say(`not-text: ${describe(entry)}. The reviewer has the file but may not be able to read it. Say so in the write-up.`);
       const added = [
-        ...(leftOut.length ? ["- NOT SHOWN: the owner agreed to leave these changed files out of the snapshot and the diff. Do not guess what is in them. Name each one in your reply as something you could not judge:", ...leftOut.map((entry) => `    ${describe(entry)}`)] : []),
+        ...(leftOut.length ? ["- NOT SHOWN: the owner agreed to leave out what cannot be read as text in these changed files, so the diff does not list them. Do not guess what is in them. Name each one in your reply as something you could not judge. Where one version can be read, review that version in full:", ...leftOut.map((entry) => `    ${describe(entry)}${entry.old_at ? `, at ${entry.old_at}` : ""}`)] : []),
         ...roundNotes(earlier),
       ];
       if (added.length) told = `${prompt.trimEnd()}\n\nFrom Wyatt's launcher:\n${added.join("\n")}\n`;
