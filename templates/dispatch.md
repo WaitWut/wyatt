@@ -217,7 +217,9 @@ again if the branch changed since the last verify (such as an update from main):
 the launcher refuses unless the newest verify run of the work passed on exactly the
 branch tip's content. It checks that `{branch}` builds on the run's start commit,
 makes the diff itself from where the branch meets main to the branch tip, and
-refuses a reviewer from the builder's company. A reviewer that reads files finds
+refuses a reviewer from any author's company. It also refuses when a commit since main is
+not a builder run's own work, an update from main without edits, or the lead's change to
+`direct_to_main_paths`. A reviewer that reads files finds
 that diff at `.wyatt-review/builder-diff.patch`; a reviewer with no tools gets it
 in its prompt. Here the builder wrote what is reviewed, so the lead's company is allowed,
 always in a fresh session. It uses `review.sensitive_red_team` from the settings

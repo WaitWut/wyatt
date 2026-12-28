@@ -75,8 +75,8 @@ Every piece of work goes round the same loop.
    with one verdict line: PASSED, FAILED or STOPPED. It commits nothing.
 4. **Review.** The lead reads the report, the worktree and the whole diff
    (section 7).
-5. **Correct.** Small exact fixes are the lead's, until an independent review has read
-   the work. Anything else goes back to the same builder session (section 8).
+5. **Correct.** Small exact fixes are the lead's, except in work that gets an independent
+   review. Anything else goes back to the same builder session (section 8).
 6. **Land.** The lead commits, pushes and opens the pull request, whose write-up is
    the whole review (section 9).
 7. **Merge.** The lead merges only when every merge-gate condition holds, and
@@ -193,6 +193,14 @@ For everything else that is big:
   context.
   - **Why:** a reviewer from the author's own company tends to miss what the
     author missed. Who wrote the work decides who may review it.
+  - **The launcher enforces it.** Before the review it accounts for every commit since
+    main from its own run records, and refuses when it finds one it cannot explain or a
+    reviewer from any author's company. For commits from before Wyatt it takes the
+    owner's word, given when a follow-on build starts, and records it as "stated by the
+    owner, not confirmed".
+    - **Why:** it once assumed the builder wrote the whole branch. Whether the lead had
+      written part of it was left to the lead to notice, and a model misses that about
+      its own work.
   - The builder, not the lead, fixes what that review finds (section 8). Otherwise
     the lead's company would be reviewing its own fix.
 - The lead never skips either review. Only the owner can waive one, for one
@@ -520,17 +528,20 @@ run what it did not run.
 ## 8. Corrections
 
 - **The lead fixes it** when the fix is small, exact and inside the brief's scope,
-  after the builder's turn has ended and before any independent review of the work. The fix is recorded in the pull request
-  write-up. The number of findings is not the test; their nature is.
+  after the builder's turn has ended, and only in work that gets no independent review.
+  The fix is recorded in the pull request write-up. The number of findings is not the test; their nature is.
 - **The builder fixes it** when it needs real implementation or judgement. It goes
   back to the same builder session, using the correction block in
   `templates/dispatch.md`.
 - A correction without a new brief is allowed only when every item is a named file,
   a named line and the exact change, at most five items, with no new behaviour. Inside
-  a sensitive area it is allowed only for blocking findings from an independent
+  a sensitive area it is allowed only before the first independent review, which reads
+  the fix with everything else, and after that for blocking findings from an independent
   review, because the second round reads the fix.
-- **The builder makes every fix after an independent review of its work,** however
-  small, so that the author and the reviewer never come from the same company.
+- **The builder makes every fix to work that gets an independent review,** before it and
+  after it, however small, so that the author and the reviewer never come from the same
+  company. The lead may still add briefs and decision records. The launcher refuses to
+  review anything else the lead changed.
 - A correction that needs paragraphs of reasoning is a new brief.
 - Do not hand-design a fix to code you cannot run, such as caching or timing logic.
   Describe the defect and let the builder design the fix.

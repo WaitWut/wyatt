@@ -182,9 +182,9 @@ test("the light path is for small first versions only and keeps one review (fail
   for (const limit of [/first version of a new app/, /one or two briefs/, /no accounts, no payments/, /own device/, /touches no sensitive area/, /one independent review of the\s+finished work/, /the full rules apply/]) assert.match(path, limit);
 });
 
-test("the author of a fix and its reviewer never share a company (fails if the lead may fix work after an independent review)", () => {
-  assert.match(read("rulebook/RULEBOOK.md"), /The builder makes every fix after an independent review of its work/);
-  assert.match(read("skills/wyatt-build/SKILL.md"), /Never after an independent review has read the work/);
+test("the author of a fix and its reviewer never share a company (fails if the lead may fix work that gets an independent review)", () => {
+  assert.match(read("rulebook/RULEBOOK.md"), /The builder makes every fix to work that gets an independent review/);
+  assert.match(read("skills/wyatt-build/SKILL.md"), /Never in work that gets an independent review/);
 });
 
 test("the owner signs off on changes people see or use (fails if merge condition 9 is dropped)", () => {
@@ -338,7 +338,7 @@ test("the one-sentence install leads from the README to steps that exist and ask
 
 test("one place says when a correction is allowed (fails if the dispatch template or the build skill states its own version again)", () => {
   const rb = read("rulebook/RULEBOOK.md").replace(/\s+/g, " ");
-  assert.match(rb, /A correction without a new brief is allowed only when every item is a named file, a named line and the exact change, at most five items, with no new behaviour\. Inside a sensitive area it is allowed only for blocking findings from an independent review/);
+  assert.match(rb, /A correction without a new brief is allowed only when every item is a named file, a named line and the exact change, at most five items, with no new behaviour\. Inside a sensitive area it is allowed only before the first independent review, which reads the fix with everything else, and after that for blocking findings from an independent review/);
   const dispatch = read("templates/dispatch.md");
   const section = dispatch.slice(dispatch.indexOf("## 2. Correcting"), dispatch.indexOf("## 3. Asking"));
   const skill = read("skills/wyatt-build/SKILL.md");
@@ -368,7 +368,7 @@ test("off Windows, setup only reads (fails if installing, writing or starting an
 test("a branch Wyatt didn't build is finished only when its author is known (fails if the author rule, the whole-branch read or the pointer from setup is dropped)", () => {
   const skill = read("skills/wyatt-build/SKILL.md");
   const section = skill.slice(skill.indexOf("## Finishing a branch Wyatt didn't build"), skill.indexOf("## When a rule has to bend")).replace(/\s+/g, " ");
-  for (const phrase of ["only if the builder's company's model wrote the whole branch", "or nobody knows, stop and ask the owner", "Read the whole branch since main", "no changes is a valid result", "lists the commits that came before Wyatt", "from the bottom", "never with force"]) {
+  for (const phrase of ["ask which companies' models wrote the branch", "If nobody knows, stop and ask the owner", "--earlier-authors", "Read the whole branch since main", "no changes is a valid result", "lists the commits that came before Wyatt", "from the bottom", "never with force"]) {
     assert.ok(section.includes(phrase), `"Finishing a branch Wyatt didn't build" lost: ${phrase}`);
   }
   assert.match(read("skills/wyatt-start/SKILL.md"), /"Finishing a branch Wyatt didn't build" in the build skill/);

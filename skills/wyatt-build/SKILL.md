@@ -156,7 +156,10 @@ Mark each finding **blocking** or **note**.
 ## 4. Correct
 
 - Small, exact, in scope: fix it yourself after the builder's turn has ended, and
-  record it for the write-up. Never after an independent review has read the work.
+  record it for the write-up. Never in work that gets an independent review (section 5,
+  step 3), before that review or after it: send even a one-line fix to the builder. The
+  launcher refuses to review a branch that holds your own edits, apart from files under
+  `direct_to_main_paths`.
 - Needs implementation or judgement: send it back to the same session with the
   `correction-command` and `correction-prompt` blocks, if rulebook section 8 allows a
   correction here. If it does not: a new brief.
@@ -266,12 +269,17 @@ Use this for an open branch from an older workflow. A follow-on build on top of 
 Wyatt a run id, and verify and the independent review then cover everything the branch
 changes since main, including the older work. The steps above apply except as said here.
 
-**First, who wrote it?** The launcher records only the builder's company as the author and
-picks a reviewer from another one. It cannot see who wrote the older commits. So use this
-route only if the builder's company's model wrote the whole branch, apart from small fixes
-by the lead. Ask the owner if the commits don't settle it. If the lead's company wrote a
-real part of it, or nobody knows, stop and ask the owner what to do: the reviewer could be
-checking its own company's work.
+**First, who wrote it?** The launcher has no record of the older commits, so it needs the
+owner's word. Show the owner who the commits credit and ask which companies' models wrote
+the branch. Small fixes by the lead do not make its company an author; a real part of the
+work does. If nobody knows, stop and ask the owner what to do. Give the answer when you
+dispatch, by adding `--earlier-authors '<company>'` to the `dispatch-command` block, or
+`'<company>,<company>'` for more than one. The launcher then picks a reviewer from none of
+them, and refuses if the settings have none. If it prints `check-with-owner:`, a commit
+credits a company you did not name: settle that with the owner before going on.
+
+With a Codex builder and a Claude reviewer, a branch Claude wrote and Codex then fixes has
+nobody left to review it. Tell the owner that before the build, not after.
 
 1. **One at a time, from the bottom.** Where branches are stacked, take the lowest one all
    the way to merged before starting the next.

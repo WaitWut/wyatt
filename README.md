@@ -185,7 +185,7 @@ tracked.
 - **Claude Projects cloud threads.** Today: threads on your own computer. Cloud
   threads need Mac and Linux support and your local setup first.
 - **A second check on Wyatt's own fixes.** Today: the builder's work gets the full
-  review, but small fixes Wyatt makes itself don't yet get an independent reader.
+  review, but small fixes Wyatt makes itself in other work don't yet get an independent reader.
 
 ## Working on the kit
 

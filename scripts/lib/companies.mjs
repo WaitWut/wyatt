@@ -14,6 +14,9 @@ const FAMILIES = [
   [/^grok-/i, "xai"],
 ];
 
+/** Every company the kit knows. */
+export const COMPANIES = FAMILIES.map(([, company]) => company);
+
 /** The company behind a model identifier, or null when the kit does not know it. */
 export function companyOf(model) {
   if (typeof model !== "string" || !model.trim()) return null;
