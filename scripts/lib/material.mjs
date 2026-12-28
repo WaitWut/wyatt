@@ -128,7 +128,7 @@ const ENCODED = "it looks like text in another encoding: converting it to UTF-8 
 /** What a file that is not UTF-8 text seems to be, and anything the owner should hear first. */
 export function identify(file, bytes) {
   const head = bytes.subarray(0, 64).toString("latin1");
-  const known = SIGNATURES.find(([start]) => head.startsWith(start)) ?? (head.startsWith("RIFF") && head.slice(8, 12) === "WEBP" ? ["", "WebP image"] : null);
+  const known = SIGNATURES.find(([start]) => head.startsWith(start)) ?? (head.startsWith("RIFF") && head.slice(8, 12) === "WEBP" ? ["", "WebP image"] : head.slice(4, 12) === "ftypavif" ? ["", "AVIF image"] : null);
   let type;
   let warning;
   if (known) [, type, warning] = known;
@@ -222,12 +222,14 @@ function recordLines(repo, commit, folder, text) {
       const [where, line = ""] = hit.split("\0");
       return [where.slice(commit.length + 1), line.replace(/\r$/, "")];
     })
-    .filter(([where]) => where.endsWith(".md") && !/(?:^|\/)(?:readme|index|template)\.md$/i.test(where));
+    .filter(([where]) => /(?:^|\/)\d{4}-\d{2}-\d{2}-[^/]*\.md$/.test(where));
 }
 
 /**
  * Every approval in the decision records at `commit`, with the record that holds it. The
- * line must stand alone and unindented, in a record no later record says it replaces.
+ * line must stand alone, unindented and outside any code block, in a record named by its
+ * date that no other record says it replaces. A quoted line, such as one in a record that
+ * takes an approval back, approves nothing.
  */
 export function approvedLines(repo, commit, folder) {
   const found = new Map();
@@ -235,17 +237,25 @@ export function approvedLines(repo, commit, folder) {
   const approving = recordLines(repo, commit, folder, MARK);
   if (!approving.length) return found;
   const replaced = new Set();
+  const read = (where) => runGit(repo, ["cat-file", "blob", `${commit}:${where}`]).toString("utf8").replace(/\r\n/g, "\n");
   for (const where of new Set(recordLines(repo, commit, folder, "**Replaces:**").map(([file]) => file))) {
     // The field as the template has it: at the start of a line, up to the next field or a blank line.
-    const text = runGit(repo, ["cat-file", "blob", `${commit}:${where}`]).toString("utf8").replace(/\r\n/g, "\n");
-    for (const [, field] of text.matchAll(/^\*\*Replaces:\*\*((?:(?!\n[ \t]*\n|\n\*\*)[^])*)/gm)) {
+    for (const [, field] of read(where).matchAll(/^\*\*Replaces:\*\*((?:(?!\n[ \t]*\n|\n\*\*)[^])*)/gm)) {
       for (const [name] of field.replaceAll("\\", "/").matchAll(/[^\s`(),[\]]+\.md\b/g)) {
         if (path.posix.basename(name) !== path.posix.basename(where)) replaced.add(path.posix.basename(name));
       }
     }
   }
-  for (const [where, line] of approving) {
-    if (line.startsWith(MARK) && !replaced.has(path.posix.basename(where))) found.set(line, where);
+  for (const where of new Set(approving.map(([file]) => file))) {
+    if (replaced.has(path.posix.basename(where))) continue;
+    let fence = null;
+    for (const line of read(where).split("\n")) {
+      const mark = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
+      if (fence) {
+        if (mark?.startsWith(fence) && !line.trim().slice(mark.length).trim()) fence = null;
+      } else if (mark) fence = mark;
+      else if (line.startsWith(MARK)) found.set(line, where);
+    }
   }
   return found;
 }
@@ -474,7 +484,7 @@ export function blockedMessage(blocked, branch) {
   for (const entry of files) if (entry.unreadable.warning) lines.push(`Careful with ${quoted(entry.file)}: ${entry.unreadable.warning}.`);
   if (blocked.length > files.length) lines.push("A submodule cannot be left out: review it in its own repository, or the owner waives this review.");
   if (files.length) {
-    lines.push("Show the owner this list and ask whether the review may go ahead without these files. If the owner says yes, put these exact lines in a decision record, push it to main, fetch, and run the review again. The review then ends as partial.");
+    lines.push("Show the owner this list and ask whether the review may go ahead without these files. If the owner says yes, put these exact lines in a decision record named by its date, outside any code block, push it to main, fetch, and run the review again. The review then ends as partial.");
     lines.push(...files.map((entry) => approvalLine(branch, entry)));
   }
   return lines.join("\n");
@@ -555,7 +565,7 @@ export function notAProposal(name, bytes) {
   const text = asText(bytes);
   if (text === null) {
     // A picture or a PDF can go to a reviewer that reads files. Anything else must be text.
-    return /image|PDF/.test(identify(name, bytes).type) ? null : "is not UTF-8 text. Save it as UTF-8";
+    return /image|icon|PDF/.test(identify(name, bytes).type) ? null : "is not UTF-8 text. Save it as UTF-8";
   }
   const lead = "^[ \\t>]*";
   const diff = new RegExp(`${lead}(?:diff --git |@@ -\\d+(?:,\\d+)? \\+\\d+(?:,\\d+)? @@)`, "m");

@@ -633,9 +633,9 @@ export function unreadPart({ codes, length }, events, answer) {
   if (missing.length) return `the reply lacks reading code(s) ${missing.join(", ")} of ${codes.length}`;
   const lines = answer.split(/\r?\n/);
   const given = lines.filter((line) => /^\W*WYATT-CODES\W*:/.test(line));
-  if (given.length !== 1 || (given[0].split(":").slice(1).join(":").match(/\w+/g) ?? []).join() !== codes.join()) return "the reply does not have exactly one WYATT-CODES line with every reading code in order";
-  const rest = codes.reduce((text, code) => text.replaceAll(code, ""), lines.filter((line) => line !== given[0]).join("\n"));
-  if (!/\p{L}{2}/u.test(rest)) return "the reply holds the reading codes and no review";
+  if (given.length !== 1 || (given[0].match(/\b[0-9a-f]{8}\b/g) ?? []).join() !== codes.join()) return "the reply does not have exactly one WYATT-CODES line with every reading code in order";
+  const rest = codes.reduce((text, code) => text.replaceAll(code, ""), lines.filter((line) => line !== given[0] && !/^\s*(?:`{3}|~{3})/.test(line) && !/^\W*(?:wyatt |the )?(?:reading )?codes\W*$/i.test(line)).join("\n"));
+  if ((rest.match(/\p{L}/gu) ?? []).length < 8) return "the reply holds the reading codes and no review";
   if (!(events.inputTokens >= length / CHARS_PER_TOKEN_AT_MOST)) return `the session reports ${events.inputTokens ?? "no count of"} input tokens for a prompt of ${length} characters`;
   return null;
 }

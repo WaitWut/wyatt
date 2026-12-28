@@ -33,5 +33,6 @@ either was skipped on the owner's word, say so here.
 
 Only when the owner agreed that a review may go ahead without files the reviewer cannot
 read as text. Say what each file is, that the owner agreed, and when. Then paste the
-lines the launcher printed, unchanged, each on a line of its own. Delete this section
-otherwise.
+lines the launcher printed, unchanged, each on a line of its own and not in a code
+block. Delete this section otherwise. To take an approval back, name this file under
+"Replaces" in a new record.

@@ -805,15 +805,17 @@ test("a review leaves a file out only with the owner's approval of that exact fi
   const lines = askedFor(refused.stderr);
   assert.equal(lines.length, 1, refused.stderr);
   // Only on main, pushed; only this branch, path, change and content.
-  for (const wrong of [lines[0].replace("wyatt/sensitive", "wyatt/other"), lines[0].replace("plan.pdf", "plan2.pdf"), lines[0].replace(" added ", " changed "), lines[0].replace("100644", "100755"), lines[0].replace(/[0-9a-f]{8}$/, "00000000"), `Do not use ${lines[0]}`, `    ${lines[0]}`]) {
-    decide(p, "docs/decisions/pdf.md", `${wrong}\n`);
+  for (const wrong of [lines[0].replace("wyatt/sensitive", "wyatt/other"), lines[0].replace("plan.pdf", "plan2.pdf"), lines[0].replace(" added ", " changed "), lines[0].replace("100644", "100755"), lines[0].replace(/[0-9a-f]{8}$/, "00000000"), `Do not use ${lines[0]}`, `    ${lines[0]}`, `The owner took this back:\n\n\`\`\`text\n${lines[0]}\n\`\`\``]) {
+    decide(p, "docs/decisions/2026-01-02-pdf.md", `${wrong}\n`);
     assert.equal(p.redTeam().status, 2, `approved by: ${wrong}`);
   }
+  decide(p, "docs/decisions/examples.md", `${lines[0]}\n`);
+  assert.equal(p.redTeam().status, 2, "an example outside a dated record approved it");
   decide(p, "docs/decisions/notes.log", `${lines[0]}\n`);
   assert.equal(p.redTeam().status, 2, "a line in a file that is no decision record approved it");
   decide(p, "docs/notes.md", `${lines[0]}\n`);
   assert.equal(p.redTeam().status, 2, "a line outside the decision records approved it");
-  writeFileSync(path.join(p.project.main, "docs/decisions/pdf.md"), `${lines[0]}\n`);
+  writeFileSync(path.join(p.project.main, "docs/decisions/2026-01-02-pdf.md"), `${lines[0]}\n`);
   commitAll(p.project.main, "not pushed");
   assert.equal(p.redTeam().status, 2, "an approval that is not on the pushed main counted");
   git(p.project.main, "push", "-q");
@@ -821,7 +823,7 @@ test("a review leaves a file out only with the owner's approval of that exact fi
   const review = p.redTeam();
   assert.equal(review.status, 1, "a partial review exits like a full one");
   assert.match(review.stdout, /^outcome: partial$/m);
-  assert.match(review.stdout, /^not-shown: "docs\/plan\.pdf" \(PDF document.*approved in "docs\/decisions\/pdf\.md"$/m);
+  assert.match(review.stdout, /^not-shown: "docs\/plan\.pdf" \(PDF document.*approved in "docs\/decisions\/2026-01-02-pdf\.md"$/m);
   const record = recordOf(p, review.stdout);
   assert.equal(record.outcome, "partial");
   assert.deepEqual(record.not_shown.map((f) => f.file), ["docs/plan.pdf"]);
@@ -833,11 +835,11 @@ test("a review leaves a file out only with the owner's approval of that exact fi
   // A readable file has no way out of the review, and a review of nothing is not one.
   const text = sensitiveProject(t, { work: { "docs/plan.pdf": pdf } });
   const only = askedFor(text.redTeam().stderr)[0];
-  decide(text, "docs/decisions/pdf.md", `${only}\n`);
+  decide(text, "docs/decisions/2026-01-02-pdf.md", `${only}\n`);
   assert.match(text.redTeam().stderr, /nothing to review/);
   const readable = sensitiveProject(t, { work: { "a.mjs": "a\n", "b.mjs": "b\n" } });
   const blob = git(readable.work.dir, "rev-parse", "HEAD:a.mjs");
-  decide(readable, "docs/decisions/a.md", `WYATT-NOT-SHOWN: branch "wyatt/sensitive" added "a.mjs" 000000->100644 ${"0".repeat(40)}->${blob}\n`);
+  decide(readable, "docs/decisions/2026-01-02-a.md", `WYATT-NOT-SHOWN: branch "wyatt/sensitive" added "a.mjs" 000000->100644 ${"0".repeat(40)}->${blob}\n`);
   const whole = readable.redTeam();
   assert.match(whole.stdout, /^outcome: completed$/m, whole.out);
   assert.match(readable.calls().at(-1).prompt, /file "a\.mjs" added/, "a readable file was left out");
@@ -862,7 +864,7 @@ test("a reviewer that reads files doesn't get what the owner left out either (fa
   assert.match(before.stdout, /^not-text: "plan\.pdf"/m);
   const { now } = recordOf(p, before.stdout).review_files.find((f) => f.file === "plan.pdf");
   const lines = [`WYATT-NOT-SHOWN: branch "wyatt/byhand" added "plan.pdf" 000000->100644 ${"0".repeat(40)}->${now}`, `WYATT-NOT-SHOWN: branch "wyatt/byhand" added "assets" 000000->100644 ${"0".repeat(40)}->${git(dir, "rev-parse", "HEAD:assets")}`, `WYATT-NOT-SHOWN: branch "wyatt/byhand" changed "notes.txt" 100644->100644 ${git(dir, "rev-parse", "origin/main:notes.txt")}->${git(dir, "rev-parse", "HEAD:notes.txt")}`];
-  decide(p, "docs/decisions/pdf.md", `${lines.join("\n")}\n`);
+  decide(p, "docs/decisions/2026-01-02-pdf.md", `${lines.join("\n")}\n`);
   const after = red();
   assert.match(after.stdout, /^outcome: partial$/m, after.out);
   const record = recordOf(p, after.stdout);
@@ -893,7 +895,7 @@ test("a review counts only when everything sent is shown to have arrived (fails 
 
 test("a second round names what the first never saw, and follows only a finished first round of the same work (fails if a file nobody read passes as read)", { skip: !windows && "the self-check is Windows only" }, (t) => {
   const p = sensitiveProject(t, { work: { "a.mjs": "a\n", "same.mjs": "s\n", "names.txt": Buffer.from([0x63, 0xe9, 0x0a]) } });
-  decide(p, "docs/decisions/names.md", `${askedFor(p.redTeam().stderr)[0]}\n`);
+  decide(p, "docs/decisions/2026-01-02-names.md", `${askedFor(p.redTeam().stderr)[0]}\n`);
   const first = p.redTeam();
   assert.match(first.stdout, /^outcome: partial$/m, first.out);
   const failed = p.redTeam({ FAKE_CLAUDE_CODES: "none" });
@@ -983,8 +985,8 @@ test("the no-tools reviewer's report is read strictly (fails if summarized mater
   assert.equal(read(says("WYATT-CODES: x"), says("Merge."), result("Merge.")).lastReport, "Merge.", "codes from an earlier message stood in for the report's own");
   const unread = (answer) => unreadPart({ codes: ["aaaaaaaa", "bbbbbbbb"], length: 16 }, { inputTokens: 9 }, answer);
   const line = "WYATT-CODES: aaaaaaaa bbbbbbbb";
-  for (const good of [`Fine.\n${line}`, `**${line}**\n\n\u53ef\u4ee5\u5408\u5e76`, `Fine.\n\`WYATT-CODES\`: aaaaaaaa, bbbbbbbb`]) assert.equal(unread(good), null, good);
-  for (const bad of [line, `${line}\naaaaaaaa bbbbbbbb`, `Fine.\n${line}\n${line} cccccccc`, "Fine.\nWYATT-CODES aaaaaaaa bbbbbbbb", `Fine.\n${line} cccccccc`, "Fine. aaaaaaaa bbbbbbbb"]) assert.ok(unread(bad), bad);
+  for (const good of [`Looks fine.\n${line}`, `**${line}** (2/2)\n\n\u6ca1\u6709\u53d1\u73b0\u963b\u585e\u95ee\u9898\u53ef\u4ee5\u5408\u5e76`, "Looks fine.\n`WYATT-CODES`: aaaaaaaa, bbbbbbbb"]) assert.equal(unread(good), null, good);
+  for (const bad of [line, `Done.\n${line}`, `\`\`\`plaintext\n${line}\n\`\`\``, `${line}\naaaaaaaa bbbbbbbb`, `\`\`\`text\n${line}\n\`\`\``, `## Reading codes:\n${line}`, `Looks fine.\n${line}\n${line}`, "Looks fine.\nWYATT-CODES aaaaaaaa bbbbbbbb", `Looks fine.\n${line} cccccccc`, "Looks fine. aaaaaaaa bbbbbbbb"]) assert.ok(unread(bad), bad);
   assert.ok(unreadPart({ codes: ["ab"], length: 100 }, { inputTokens: null }, "ab"), "a session that never said how much it read passed");
 });
 
@@ -1083,8 +1085,8 @@ test("every commit since main is accounted for (fails if foreign work, a merge w
   }
   assert.ok(isLeadNote("docs/decisions/a.md", "000000 0", lead));
   for (const mode of ["100755", "120000", "160000"]) {
-    assert.equal(isLeadNote("docs/decisions/a.md", `${mode} abc 000000`, lead), false, mode);
-    assert.equal(isLeadNote("docs/decisions/a.md", `000000 0 ${mode}`, lead), false, `deleting a ${mode} passed as a note`);
+    assert.equal(isLeadNote("docs/decisions/2026-01-02-a.md", `${mode} abc 000000`, lead), false, mode);
+    assert.equal(isLeadNote("docs/decisions/2026-01-02-a.md", `000000 0 ${mode}`, lead), false, `deleting a ${mode} passed as a note`);
     const undone = rawChanges(`:${mode} 000000 abc 0 D\0docs/decisions/a.md\0`);
     assert.equal(sameWork({}, undone, lead), false);
   }

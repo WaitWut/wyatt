@@ -133,7 +133,7 @@ test("the readable version of a file is shown even when its other version was le
   const latin = Buffer.from("caf\xe9 old\n", "latin1");
   const { dir, commits: [from, to] } = history(t, { "to.txt": latin, "gone.txt": "readable before\n" }, { "to.txt": "caf\u00e9 new\n", "gone.txt": "\u0000now binary" });
   const entries = inspect(dir, from, to);
-  const approved = new Map(entries.map((entry) => [approvalLine("b", entry), "docs/decisions/x.md"]));
+  const approved = new Map(entries.map((entry) => [approvalLine("b", entry), "docs/decisions/2026-01-01-x.md"]));
   const { prompt: text } = prompt(dir, from, to, { approved });
   assert.match(text, /file "to\.txt" after the change \(its old version is not shown\)[^\n]*\ncaf\u00e9 new\n/);
   assert.match(text, /file "gone\.txt" before the change \(its new version is not shown\)[^\n]*\nreadable before\n/);
@@ -145,14 +145,14 @@ test("the readable version of a file is shown even when its other version was le
 });
 
 test("an approval covers one version of one file, and never a submodule (fails if the file can change after the owner agreed)", (t) => {
-  const { dir, commits: [from, first, second] } = history(t, { "docs/decisions/x.md": "x\n" }, { "a.bin": "\u0000one" }, { "a.bin": "\u0000two" });
+  const { dir, commits: [from, first, second] } = history(t, { "docs/decisions/2026-01-01-x.md": "x\n" }, { "a.bin": "\u0000one" }, { "a.bin": "\u0000two" });
   const [entry] = inspect(dir, from, first);
   const line = approvalLine("b", entry);
-  writeFileSync(path.join(dir, "docs/decisions/x.md"), `The owner said yes.\r\n\r\n${line}\r\n`);
+  writeFileSync(path.join(dir, "docs/decisions/2026-01-01-x.md"), `The owner said yes.\r\n\r\n${line}\r\n`);
   git(dir, "add", "-A");
   git(dir, "commit", "-qm", "approve");
   const approved = approvedLines(dir, git(dir, "rev-parse", "HEAD"), "docs/decisions");
-  assert.deepEqual([...approved], [[line, "docs/decisions/x.md"]]);
+  assert.deepEqual([...approved], [[line, "docs/decisions/2026-01-01-x.md"]]);
   assert.equal(sortEntries(inspect(dir, from, first), { branch: "b", approved }).leftOut.length, 1);
   assert.equal(sortEntries(inspect(dir, from, second), { branch: "b", approved }).blocked.length, 1, "the file changed, and the old approval still counted");
   assert.equal(sortEntries(inspect(dir, first, second), { branch: "b", approved }).blocked.length, 1);
@@ -161,19 +161,19 @@ test("an approval covers one version of one file, and never a submodule (fails i
   git(dir, "config", "grep.column", "true");
   git(dir, "config", "grep.lineNumber", "true");
   assert.equal(approvedLines(dir, git(dir, "rev-parse", "HEAD"), "docs/decisions").size, 1);
-  writeFileSync(path.join(dir, "docs/decisions/y.md"), "See the field **Replaces:** `docs/decisions/x.md` in the template.\n");
+  writeFileSync(path.join(dir, "docs/decisions/2026-01-02-y.md"), "See the field **Replaces:** `docs/decisions/2026-01-01-x.md` in the template.\n");
   const count = () => {
     git(dir, "add", "-A");
     git(dir, "commit", "-qm", "more");
     return approvedLines(dir, git(dir, "rev-parse", "HEAD"), "docs/decisions").size;
   };
   assert.equal(count(), 1, "a mention of the field took an approval back");
-  for (const field of ["**Replaces:** `docs/decisions/x.md`", "**Replaces:** `docs\\decisions\\x.md`", "**Replaces:** the earlier record,\r\n`docs/decisions/x.md`"]) {
-    writeFileSync(path.join(dir, "docs/decisions/y.md"), `# Y\r\n${field}\r\n`);
+  for (const field of ["**Replaces:** `docs/decisions/2026-01-01-x.md`", "**Replaces:** `docs\\decisions\\2026-01-01-x.md`", "**Replaces:** the earlier record,\r\n`docs/decisions/2026-01-01-x.md`"]) {
+    writeFileSync(path.join(dir, "docs/decisions/2026-01-02-y.md"), `# Y\r\n${field}\r\n`);
     assert.equal(count(), 0, `still approved: ${field}`);
   }
-  writeFileSync(path.join(dir, "docs/decisions/y.md"), "y\n");
-  writeFileSync(path.join(dir, "docs/decisions/x.md"), "x\n");
+  writeFileSync(path.join(dir, "docs/decisions/2026-01-02-y.md"), "y\n");
+  writeFileSync(path.join(dir, "docs/decisions/2026-01-01-x.md"), "x\n");
   writeFileSync(path.join(dir, "docs/decisions/README.md"), `${line}\n`);
   assert.equal(count(), 0, "an example in a README approved it");
   assert.equal(approvedLines(dir, null, "docs/decisions").size, 0);
