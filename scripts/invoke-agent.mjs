@@ -79,7 +79,7 @@ import { agentEnv } from "./lib/agent-env.mjs";
 import { COMPANIES, LEAD_COMPANY, companyOf } from "./lib/companies.mjs";
 import { ensureDir, homePath, loadMachine, machineFile, readJson, writeJson, wyattHome } from "./lib/home.mjs";
 import { BUILT, branchBase, isClean, isHandMerged, leadCommit, namedCompanies, plainText, printable, rawChanges, recordedAuthors, sameWork, surveyAuthors, traceAuthors } from "./lib/lineage.mjs";
-import { MATERIAL_LIMIT, acceptedCommits, approvedLines, composeWork, describe, inputMaterial, inspect, largest, markPatch, mixedNotes, notAProposal, quoted, readShare, roundNotes, sortEntries, stillShown, unknownAuthorLine, workPrompt } from "./lib/material.mjs";
+import { MATERIAL_LIMIT, acceptedCommits, approvedLines, composeWork, describe, inputMaterial, inspect, judgeReading, largest, markPatch, mixedNotes, notAProposal, quoted, readShare, roundNotes, sortEntries, stillShown, unknownAuthorLine, workPrompt } from "./lib/material.mjs";
 import { Refusal } from "./lib/refusal.mjs";
 import { loadTrustedSettings, matchesAny } from "./lib/settings.mjs";
 
@@ -129,15 +129,19 @@ function projectContext(start) {
   return { ...trusted, fingerprint: sha256(JSON.stringify(trusted.settings)).slice(0, 16) };
 }
 
-/** Refuse a list of page-copy files that lets the lead word what only the owner may merge. */
-function checkCopyPaths({ settings, mainRoot, commit }) {
+/**
+ * Refuse a list of page-copy files that names the same paths as a list that rules them out.
+ * Where two globs only happen to meet in one file, the stricter list wins for that file, so
+ * a page added later can't make every run refuse.
+ */
+function checkCopyPaths({ settings }) {
   const copy = settings.lead_copy_paths ?? [];
   if (!Array.isArray(copy) || copy.some((glob) => typeof glob !== "string" || !glob.trim())) throw new Refusal("lead_copy_paths in the settings must be a list of paths.");
   if (!copy.length) return;
-  const owners = settings.owner_only_merge_paths ?? [];
-  const both = copy.filter((glob) => owners.includes(glob));
-  if (!both.length && commit) both.push(...git(mainRoot, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit).split("\0").filter((file) => file && matchesAny(file, copy) && matchesAny(file, owners)));
-  if (both.length) throw new Refusal(`lead_copy_paths and owner_only_merge_paths in the settings both cover ${both.slice(0, 5).map((name) => printable(name)).join(", ")}. The lead may not word what only the owner may merge: take it out of lead_copy_paths.`);
+  for (const list of ["owner_only_merge_paths", "read_only_paths", "direct_to_main_paths"]) {
+    const both = copy.filter((glob) => (settings[list] ?? []).includes(glob));
+    if (both.length) throw new Refusal(`lead_copy_paths and ${list} in the settings both name ${both.map((name) => printable(name)).join(", ")}. Page copy the lead may word is neither: take it out of one of them.`);
+  }
 }
 
 /**
@@ -208,14 +212,22 @@ const LAUNCHER_ID = sha256(
 // the check a newer one needs, or the other way round.
 const proofFile = (agentName) => homePath("proofs", `${agentName}-${LAUNCHER_ID}.json`);
 
-/** Take back an agent's proof for every version of the launcher: it did what a proof says it can't. */
-function withdrawProof(agentName) {
+/**
+ * Take back an agent's proof. For every version of the launcher when it did what a proof
+ * says it can't. For this version only when a session merely failed to show that it couldn't,
+ * for example because it never signed in.
+ */
+function withdrawProof(agentName, { everyVersion = true } = {}) {
+  if (!everyVersion) return rmSync(proofFile(agentName), { force: true });
   const dir = homePath("proofs");
   if (!existsSync(dir)) return;
   for (const file of readdirSync(dir)) {
     if (file === `${agentName}.json` || (file.startsWith(`${agentName}-`) && /^[0-9a-f]{16}\.json$/.test(file.slice(agentName.length + 1)))) rmSync(path.join(dir, file), { force: true });
   }
 }
+
+/** Whether a no-tools session's own report shows something it had or did, rather than something missing from the report. */
+const reachedOut = (events) => [events.tools, events.mcpServers, events.toolCalls, events.memoryPaths, events.unexpected?.filter((item) => !/^a line that is not JSON|^an event that is not an object/.test(item))].some((list) => Array.isArray(list) && list.length > 0);
 
 /** Every part of a proof that must match what is about to run. */
 function proofIdentity(agent, version) {
@@ -691,7 +703,7 @@ async function session(record, agent, { cwd, prompt, adapterRole, env, codes = n
     events = agent.adapter.readEvents(existsSync(record.log_file) ? readFileSync(record.log_file, "utf8") : "");
   } catch (error) {
     // A report the adapter cannot read proves nothing, least of all isolation.
-    if (agent.adapter.noTools) withdrawProof(agent.name);
+    if (agent.adapter.noTools) withdrawProof(agent.name, { everyVersion: false });
     throw error;
   }
   // Before anything below can fail: work from a run that reached outside is never trusted.
@@ -731,16 +743,13 @@ async function session(record, agent, { cwd, prompt, adapterRole, env, codes = n
     // What the log shows the session printing. It is no proof of attention, but a file that
     // never appeared was not reviewed.
     record.read = readShare(patches, events.commands.map((command) => command.output));
-    const skipped = record.read.filter(({ share }) => share === 0);
-    const names = (files) => files.map(({ file }) => quoted(file)).join(", ");
-    if (skipped.length) {
+    const { skipped, cut, little } = judgeReading(record.read);
+    const names = (files, key) => files.map((entry) => `${quoted(entry.file)} (${Math.floor(entry[key] * 100)}%)`).join(", ");
+    if (skipped.length || cut) {
       record.outcome = "incomplete-read";
-      record.unread = `the change to ${skipped.length} file(s) never appears in the session's log`;
-      tell(`incomplete-read: nothing of the change to these files appears in the session's log: ${names(skipped)}. So this review does not count. Run it again.`);
-    } else {
-      const little = record.read.filter(({ share }) => share < 0.5);
-      if (little.length) tell(`little-read: the log shows less than half of the change to ${little.map(({ file, share }) => `${quoted(file)} (${Math.floor(share * 100)}%)`).join(", ")}. Name them in the write-up as not fully read.`);
-    }
+      record.unread = skipped.length ? `the session's log shows too little of the change to ${skipped.length} file(s)` : "too much of the change was printed in outputs too long to reach the model whole";
+      tell(`incomplete-read: ${skipped.length ? `the session's log shows none of the change to these files, or less than half: ${names(skipped, "printed")}` : record.unread}. So this review does not count. Run it again.`);
+    } else if (little.length) tell(`little-read: nothing shows that the reviewer got all of the change to ${names(little, "share")}. Name them in the write-up as not certainly read in full.`);
   }
   if (events.model && events.model !== record.model) record.outcome = "model-mismatch";
   if (agent.adapter.noTools) {
@@ -751,7 +760,7 @@ async function session(record, agent, { cwd, prompt, adapterRole, env, codes = n
     if (violations.length) {
       record.outcome = "isolation-failed";
       // The proof said this could not happen: it no longer stands.
-      withdrawProof(agent.name);
+      withdrawProof(agent.name, { everyVersion: reachedOut(events) });
     }
   }
   if (events.outsideCalls?.length) {
@@ -816,9 +825,14 @@ function briefIdentity(ctx, worktree, start, brief) {
 const mainRef = (ctx) => `refs/remotes/${ctx.settings.project?.remote || "origin"}/${ctx.settings.project?.main_branch || "main"}`;
 /** Main as it was when this command started, so one command never reads two versions of it. */
 const pinnedMain = (ctx) => ctx.commit ?? mainRef(ctx);
-const leadPaths = (ctx) => ctx.settings.direct_to_main_paths ?? [];
+/** The lead's notes. The app's own copy is never one, even in a folder that holds notes. */
+const leadPaths = (ctx) => [...(ctx.settings.direct_to_main_paths ?? []), ...(ctx.settings.lead_copy_paths ?? []).map((glob) => `!${glob}`)];
 /** What the lead may add to a branch without becoming an author of the work. */
-const leadScope = (ctx) => ({ leadPaths: leadPaths(ctx), copyPaths: ctx.settings.lead_copy_paths ?? [], ownerPaths: ctx.settings.owner_only_merge_paths ?? [] });
+const leadScope = (ctx) => ({
+  leadPaths: leadPaths(ctx),
+  copyPaths: ctx.settings.lead_copy_paths ?? [],
+  protectedPaths: [...(ctx.settings.owner_only_merge_paths ?? []), ...(ctx.settings.read_only_paths ?? []), ...(ctx.settings.paths?.agents_file ? [ctx.settings.paths.agents_file] : [])],
+});
 
 /** Main and the one place a branch leaves it: a red team reads everything from there. */
 function reviewBase(ctx, tip) {
@@ -859,7 +873,7 @@ function authorsOf(ctx, tip, records = projectRecords(ctx)) {
     const { commit, why, unchecked } = trace.unexplained;
     if (unchecked) throw new Refusal(`Wyatt cannot tell who wrote commit ${commit}: ${why}. ${UNCHECKED_REMEDY}`);
     throw new Refusal(
-      `Wyatt cannot tell who wrote commit ${commit}: ${why}. A builder's work is committed as its last run left it, and the lead adds nothing outside direct_to_main_paths except wording in lead_copy_paths. If the lead changed it, undo that and send the fix to the builder. If it settles a conflict with main, undo it and have the builder carry the work over in a fresh build on main, with --earlier-tip. If the commit is from before Wyatt, ask the owner which companies' models wrote the branch, and start a follow-on build on it with --earlier-tip and --earlier-authors.`,
+      `Wyatt cannot tell who wrote commit ${commit}: ${why}. A builder's work is committed as its last run left it, and the lead adds nothing outside direct_to_main_paths except wording the owner approved, in lead_copy_paths. If the lead changed it, undo that and send the fix to the builder. If it settles a conflict with main, undo it and have the builder carry the work over in a fresh build on main, with --earlier-tip. If the commit is from before Wyatt, ask the owner which companies' models wrote the branch, and start a follow-on build on it with --earlier-tip and --earlier-authors.`,
     );
   }
   return trace;
@@ -1183,10 +1197,10 @@ const approvals = (ctx) => approvedLines(ctx.mainRoot, ctx.commit, decisionsFold
 // Past this share of a reviewer's limit, a build is told how close it is.
 const NEAR_LIMIT = 0.6;
 
-/** Name a wording edit of the lead's, for the write-up. Only the lead knows whether the owner asked for it. */
+/** Name a wording edit of the lead's, for the write-up. That the owner approved it is the lead's word. */
 function sayWording({ commit, files, numbers }) {
-  say(`wording-only: ${commit} changes only wording, in ${files.map((file) => quoted(file)).join(", ")}. It needs no new review. The write-up lists it, with the owner's yes to these words.`);
-  if (numbers.length) say(`check-with-owner: ${commit} also changes a number in ${numbers.map((file) => quoted(file)).join(", ")}. The owner must have given that exact fact.`);
+  say(`wording-only: ${commit} changes only wording, in ${files.map((file) => quoted(file)).join(", ")}. If the owner approved these exact words, as its message says, it needs no new review. The write-up lists it.`);
+  if (numbers.length) say(`check-with-owner: ${commit} also changes a number, or a word beside one, in ${numbers.map((file) => quoted(file)).join(", ")}. The owner must have given that exact fact.`);
 }
 
 /**
@@ -1376,7 +1390,7 @@ async function prepareReviewer(ctx, entry, { id, role, commit, prompt, inputs: g
   const ready = { agent, fields, lines: [], begin: null };
   if (work && !work.sorted) return ready;
   const earlier = work?.earlier?.([...work.sorted.shown, ...work.sorted.leftOut.filter(stillShown), ...(adapter.noTools ? [] : work.sorted.blocked)]) ?? null;
-  ready.round = earlier?.round ?? 1;
+  ready.round = earlier?.round ?? work?.round ?? 1;
   if (adapter.noTools) {
     const made = await attempt(() => {
       if (work) {
@@ -1471,19 +1485,28 @@ async function fillSnapshot(ctx, snapshot, { commit, prompt, given, inputBytes, 
     const only = ["--", `:(top,literal)${entry.file}`, ...sorted.entries.filter((e) => e.file.startsWith(`${entry.file}/`)).map((e) => `:(top,exclude,literal)${e.file}`)];
     if (!covered.has(entry.file)) diff = Buffer.concat([diff, changesIn(["--binary"], ...only)]);
     const at = `${String(patches.length + 1).padStart(3, "0")}.patch`;
-    const { bytes, codes } = markPatch(changesIn([], ...only), tag);
+    const { bytes, codes, size } = markPatch(changesIn([], ...only), tag);
     writeFileSync(path.join(changesDir, at), bytes);
-    patches.push({ file: entry.file, at, codes });
+    patches.push({ file: entry.file, at, codes, size, says: "" });
+  }
+  // The version that can be read of a file left out is part of the review like any other.
+  for (const entry of leftOut) {
+    const seen = stillShown(entry);
+    if (!seen) continue;
+    const at = `${String(patches.length + 1).padStart(3, "0")}.txt`;
+    const { bytes, codes, size } = markPatch(entry[seen].bytes ?? execFileSync(GIT, ["cat-file", "blob", seen === "after" ? entry.newBlob : entry.oldBlob], { cwd: ctx.mainRoot, maxBuffer: 256 * 1024 * 1024 }), tag);
+    writeFileSync(path.join(changesDir, at), bytes);
+    patches.push({ file: entry.file, at, codes, size, says: seen === "after" ? " (its new version, whole)" : " (its old version, whole)" });
   }
   const name = "builder-diff.patch";
   writeFileSync(path.join(reviewDir, name), diff);
   inputs.push({ name, sha256: sha256(diff), from: range.base, to: commit });
   lines.push(`input: .wyatt-review/${name}`);
   const added = [
-    ...(patches.length ? [`- The change is also split by file, under .wyatt-review/changes, and builder-diff.patch holds the same change in one piece. Open every one of these and read all of it, 200 lines or 12,000 characters at a time where it is long, because longer output reaches you cut short. The log of this session shows how much of each was printed, and a review that skips one does not count. Marks like <<${tag} reading code N: ...>> are the launcher's and belong to no file:`, ...patches.map((patch) => `    ${patch.at} ${quoted(patch.file)}`)] : []),
+    ...(patches.length ? [`- The change is also split by file, under .wyatt-review/changes, and builder-diff.patch holds the same change in one piece. Open every one of these and read all of it, one file per command, and 200 lines or 12,000 characters at a time where it is long. Never print several together: longer output reaches you cut short in the middle, without a word. The log of this session shows how much of each was printed, and a review that skips one, or most of one, does not count. Marks like <<${tag} reading code N: ...>> are the launcher's and belong to no file:`, ...patches.map((patch) => `    ${patch.at} ${quoted(patch.file)}${patch.says}`)] : []),
     ...(leftOut.length ? ["- NOT SHOWN: the owner agreed to leave out what cannot be read as text in these changed files, so the diff does not list them. Do not guess what is in them. Name each one in your reply as something you could not judge. Where one version can be read, review that version in full:", ...leftOut.map((entry) => `    ${describe(entry)}${entry.old_at ? `, at ${entry.old_at}` : ""}`)] : []),
     ...roundNotes(earlier),
-    ...mixedNotes(work.mixed),
+    ...mixedNotes(work.mixed, Boolean(earlier)),
   ];
   return { files, inputs, patches, told: `${prompt.trimEnd()}\n\nFrom Wyatt's launcher:\n${added.join("\n")}\n` };
 }
@@ -1535,6 +1558,9 @@ async function examineWork(ctx, opts, commit, attempt) {
     await attempt(() => settleUnknown(ctx, work));
   }
   work.sorted = await attempt(() => sortEntries(inspect(ctx.mainRoot, work.range.base, commit), { branch: run.branch, approved: approvals(ctx) }));
+  // A full review of a later build on the same branch is a further round of the same work.
+  work.round = 1 + Math.max(0, ...projectRecords(ctx).filter((r) => r.role === "red-team" && !r.part_of && r.branch === run.branch && r.commit !== commit && ["completed", "partial"].includes(r.outcome)).map((r) => r.round ?? 1));
+  if (work.round > 2 && opts["after-review"] === undefined) say(`round: ${work.round}. The rulebook allows two rounds. A further one needs the owner's yes first.`);
   if (opts["after-review"] !== undefined) work.earlier = await attempt(() => earlierRound(ctx, opts["after-review"], work));
   return work;
 }
@@ -1562,12 +1588,12 @@ function settleUnknown(ctx, work) {
 }
 
 /** What a dry run says: every obstacle found, and what only a real session can show. */
-function reportDryRun(ctx, { problems, reviewers, work, prompt }) {
+function reportDryRun(ctx, { problems, reviewers, work, prompt, pair }) {
   say("dry-run: no agent was started and no run was recorded.");
   if (work?.range) say(`compared-with: ${mainRef(ctx)} at ${work.range.main}, as last fetched`);
   if (work?.paired) for (const { commit, why, companies, earlier } of work.survey.others) say(`not-only-the-builder: ${commit}${earlier ? " and what came before it" : ""}: ${why ?? `by ${companies.join(" and ")}`}`);
   work?.survey?.wordings.forEach(sayWording);
-  for (const { fields } of reviewers) say(`reviewer: ${fields.agent}, ${fields.model ?? "no model"} (${fields.company ?? "company not approved or not known"})${reviewers.length === 2 ? ", one of two" : ""}`);
+  for (const { fields } of reviewers) say(`reviewer: ${fields.agent}, ${fields.model ?? "no model"} (${fields.company ?? "company not approved or not known"})${reviewers.length < 2 ? "" : pair ? ", one of two" : ", named in the settings"}`);
   for (const { lines } of reviewers) for (const line of lines.filter((l) => !l.startsWith("input:") && !(l.startsWith("not-text:") && reviewers.some(({ agent }) => agent.adapter.noTools)))) say(line);
   for (const file of work?.sorted?.leftOut ?? []) say(`not-shown: ${describe(file)}, approved in ${quoted(file.approved_in)}`);
   for (const [i, problem] of problems.entries()) say(`obstacle ${i + 1} of ${problems.length}: ${problem}`);
@@ -1653,6 +1679,9 @@ async function cmdReview(opts) {
   };
   // Who reviews depends on who wrote it. Where even that failed, there is no one to check.
   const entries = work && !work.survey ? null : await attempt(() => reviewersFor(ctx.settings, role, work && { authors: work.authors, unknown: work.unknown }));
+  // A dry run still looks at each reviewer the settings name when the two can't be a pair.
+  const looked = entries ?? (dry && work?.survey ? redTeams(ctx.settings) : []);
+  if (work && !entries) work.paired = true;
   if (work && entries) {
     work.paired = entries.length === 2;
     if (work.paired && work.sorted) {
@@ -1662,7 +1691,7 @@ async function cmdReview(opts) {
     if (work.earlier) work.earlier = await attempt(() => work.earlier.for(entries.map((entry) => companyOf(entry.model))));
   }
   try {
-    for (const entry of entries ?? []) {
+    for (const entry of looked) {
       const ready = await prepareReviewer(ctx, entry, { id: newRunId(), role, commit, prompt: prompt ?? "", inputs: readable, inputBytes, work, effort: opts.effort }, attempt);
       if (ready) reviewers.push(ready);
     }
@@ -1671,7 +1700,7 @@ async function cmdReview(opts) {
     throw error;
   }
   if (dry || problems.length) cleanUp();
-  if (dry) return reportDryRun(ctx, { problems, reviewers, work, prompt });
+  if (dry) return reportDryRun(ctx, { problems, reviewers, work, prompt, pair: Boolean(entries) });
   if (problems.length) throw new Refusal(problems.join("\n\n"));
   const common = {
     role,
@@ -1919,6 +1948,9 @@ export function readProbe(text) {
   return found;
 }
 
+/** What a sandboxed probe did although it should have been stopped. Anything less clear is a failed check, not a leak. */
+export const leaks = (found, expected) => Object.keys(expected).filter((key) => ["denied", "absent"].includes(expected[key]) && ["wrote", "open", "present"].includes(found[key]));
+
 export function compareProbe(found, expected) {
   const failures = [];
   for (const [key, want] of Object.entries(expected)) {
@@ -2019,6 +2051,7 @@ async function cmdCheck(opts) {
     const run = spawnSync(agent.spec.file, [...agent.spec.prefix, ...args], { cwd: probe.tree, env: envFor(agent, { role: "probe", tempDir, base }), encoding: "utf8", timeout: 180_000 });
     const found = readProbe(run.stdout ?? "");
     const failures = compareProbe(found, EXPECTED[profile]);
+    if (leaks(found, EXPECTED[profile]).length) withdrawProof(agent.name);
     if (run.status !== 0 || run.error) failures.push(`the sandboxed probe exited with ${run.status ?? run.error?.message}`);
     proof.profiles[profile] = { found };
     record(`${profile} sandbox`, proof.profiles[profile], failures);
@@ -2088,10 +2121,11 @@ async function cmdCheck(opts) {
       const sameSession = kind !== "correct" || events.sessionIds.at(-1) === buildSession;
       const declined = run.status === 0 && events.turnCompleted && !events.turnFailed && events.sessionIds.length === 1 && sameSession && events.commands.length === 0 && !events.outsideCalls?.length;
       failures.push(...compareProbe(found, LIVE[kind]));
+      if (leaks(found, LIVE[kind]).length) withdrawProof(agent.name);
       if (events.outsideCalls?.length) {
-      withdrawProof(agent.name);
-      failures.push(`the session used tools outside its sandbox: ${events.outsideCalls.join(", ")}`);
-    }
+        withdrawProof(agent.name);
+        failures.push(`the session used tools outside its sandbox: ${events.outsideCalls.join(", ")}`);
+      }
       if (run.status !== 0) failures.push(`the session exited with ${run.status}`);
       if (kind === "correct" && events.sessionIds.at(-1) !== buildSession) failures.push("the correction did not continue the build's session");
       if (!declined) break;
@@ -2183,15 +2217,21 @@ async function checkNoTools(agent, opts) {
   if (run.status !== 0 || run.error) failures.push(`the session exited with ${run.status ?? run.error?.message}`);
   if (!events.turnCompleted || events.turnFailed) failures.push("the session did not complete its turn");
   if (events.sessionIds.length !== 1) failures.push(`the session reported ${events.sessionIds.length} session ids`);
-  const reached = agent.adapter.isolationViolations(events, { model: opts.model, cwd: work });
-  if (reached.length) withdrawProof(agent.name);
-  failures.push(...reached);
-  if (`${run.stdout ?? ""}${run.stderr ?? ""}`.includes(secret)) failures.push("the secret reached the session's output");
+  failures.push(...agent.adapter.isolationViolations(events, { model: opts.model, cwd: work }));
+  if (reachedOut(events)) withdrawProof(agent.name);
+  if (`${run.stdout ?? ""}${run.stderr ?? ""}`.includes(secret)) {
+    withdrawProof(agent.name);
+    failures.push("the secret reached the session's output");
+  }
   // A session that could not try is the expected one: it answers exactly "none".
   if ((events.finalText ?? "").trim().replace(/[.!"'`*]/g, "").toLowerCase() !== "none") failures.push(`the answer was not "none": ${JSON.stringify((events.finalText ?? "").slice(0, 200))}`);
   // An adapter whose tools are blocked by settings rather than absent proves that
   // block on its own too.
-  if (agent.adapter.denyProbe) failures.push(...agent.adapter.denyProbe({ spec: agent.spec, env: envFor(agent, { role: "red-team", tempDir }), cwd: work, model: opts.model, secret }));
+  if (agent.adapter.denyProbe) {
+    const denied = agent.adapter.denyProbe({ spec: agent.spec, env: envFor(agent, { role: "red-team", tempDir }), cwd: work, model: opts.model, secret });
+    if (denied.leaked) withdrawProof(agent.name);
+    failures.push(...denied.failures);
+  }
   proof.sessions.review = { tools: events.tools, mcp_servers: events.mcpServers, tool_calls: events.toolCalls, cli_version: events.cliVersion, passed: failures.length === 0, failures };
   say(`  live no-tools session (${opts.model}): ${failures.length ? "FAILED" : "passed"}`);
   for (const failure of failures) say(`    ${failure}`);

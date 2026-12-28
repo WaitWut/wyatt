@@ -233,6 +233,46 @@ function recordLines(repo, commit, folder, text) {
 }
 
 /**
+ * A record's text with what a page doesn't show as its own words made blank: code blocks,
+ * comments, and quoted or preformatted HTML. Line breaks stay. A mark inside a code block or
+ * in `code` opens nothing. One that is never closed hides the rest, unless `unclosed` is
+ * false: an approval must be plainly there, and so must a reason to ignore a withdrawal.
+ */
+export function shownText(text, { unclosed = true } = {}) {
+  const lines = text.split("\n");
+  let fence = null;
+  let until = null;
+  return lines.map((whole, i) => {
+    let line = whole;
+    let out = "";
+    if (fence) {
+      const ticks = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/)?.[1];
+      if (ticks?.startsWith(fence)) fence = null;
+      return "";
+    }
+    if (until === null && (fence = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1] ?? null)) return "";
+    for (;;) {
+      if (until) {
+        const end = line.toLowerCase().indexOf(until);
+        if (end === -1) return out;
+        out += " ";
+        line = line.slice(end + until.length);
+        until = null;
+      }
+      const plain = line.replace(/(`+)(?!`).*?\1/g, (code) => " ".repeat(code.length));
+      const open = plain.match(/<!--|<(pre|blockquote|code|template|script|style|details)\b/i);
+      if (!open) return out + line;
+      const close = open[1] ? `</${open[1].toLowerCase()}>` : "-->";
+      const rest = [line.slice(open.index), ...lines.slice(i + 1)].join("\n").toLowerCase();
+      if (!unclosed && !rest.includes(close)) return out + line;
+      out += line.slice(0, open.index);
+      line = line.slice(open.index);
+      until = close;
+    }
+  }).join("\n");
+}
+
+/**
  * Every approval in the decision records at `commit`, with the record that holds it. The
  * line must stand alone, unindented and outside any code block, in a record named by its
  * date that no other record says it replaces. A quoted line, such as one in a record that
@@ -245,10 +285,10 @@ export function approvedLines(repo, commit, folder, mark = MARK) {
   if (!approving.length) return found;
   const replaced = new Set();
   // What a page doesn't show, or shows as a quotation, approves nothing. Line breaks stay.
-  const read = (where) => runGit(repo, ["cat-file", "blob", `${commit}:${where}`]).toString("utf8").replace(/\r\n/g, "\n").replace(/<!--[^]*?(?:-->|$)|<(pre|blockquote)\b[^]*?(?:<\/\1>|$)/gi, (hidden) => hidden.replace(/[^\n]+/g, " "));
+  const read = (where) => runGit(repo, ["cat-file", "blob", `${commit}:${where}`]).toString("utf8").replace(/\r\n/g, "\n");
   for (const where of new Set(recordLines(repo, commit, folder, "**Replaces:**").map(([file]) => file))) {
     // The field as the template has it: at the start of a line, up to the next field or a blank line.
-    for (const [, field] of read(where).matchAll(/^\*\*Replaces:\*\*((?:(?!\n[ \t]*\n|\n\*\*)[^])*)/gm)) {
+    for (const [, field] of shownText(read(where), { unclosed: false }).matchAll(/^\*\*Replaces:\*\*((?:(?!\n[ \t]*\n|\n\*\*)[^])*)/gm)) {
       for (const [name] of field.replaceAll("\\", "/").matchAll(/[^\s`(),[\]]+\.md\b/g)) {
         if (path.posix.basename(name) !== path.posix.basename(where)) replaced.add(path.posix.basename(name));
       }
@@ -256,14 +296,7 @@ export function approvedLines(repo, commit, folder, mark = MARK) {
   }
   for (const where of new Set(approving.map(([file]) => file))) {
     if (replaced.has(path.posix.basename(where))) continue;
-    let fence = null;
-    for (const line of read(where).split("\n")) {
-      const ticks = line.match(/^ {0,3}(`{3,}|~{3,})/)?.[1];
-      if (fence) {
-        if (ticks?.startsWith(fence) && !line.trim().slice(ticks.length).trim()) fence = null;
-      } else if (ticks) fence = ticks;
-      else if (line.startsWith(mark)) found.set(line, where);
-    }
+    for (const line of shownText(read(where)).split("\n")) if (line.startsWith(mark)) found.set(line, where);
   }
   return found;
 }
@@ -338,8 +371,8 @@ function sectionsOf(repo, entry, env) {
 
 /** Put the codes into the text: at a line's end where one is near, inside a long line where not. */
 function addCodes(text, tag, { from, to, every = CODE_EVERY }) {
-  const spots = [from];
-  for (let at = from + every; at < to - every / 4; at += every) {
+  const spots = from === null ? [] : [from];
+  for (let at = (from ?? 0) + every; at < to - every / 4; at += every) {
     const newline = text.indexOf("\n", at);
     if (newline !== -1 && newline - at < 2000 && newline + 1 < to) spots.push(newline + 1);
     // Never between the two halves of one character.
@@ -510,7 +543,7 @@ function notes({ tag, count, leftOut, earlier, mixed }) {
     lines.push(`- NOT SHOWN: the owner agreed to leave out what cannot be read as text in ${leftOut.length} changed file(s). Where one version of a file can be read, that version is in the material. Do not guess what is in the rest. Name each one in your reply as something you could not judge:`);
     lines.push(...leftOut.map((entry) => `    ${describe(entry)}`));
   }
-  lines.push(...roundNotes(earlier), ...mixedNotes(mixed));
+  lines.push(...roundNotes(earlier), ...mixedNotes(mixed, Boolean(earlier)));
   lines.push(`- READING CODES: the material holds ${count} codes, each written like <<${tag} reading code N: ...>>. They were put there to show that all of it reached you, and belong to no file. Repeat all ${count}, in order, on one line of your reply that starts with WYATT-CODES:. A review that lacks one does not count.`);
   return lines.join("\n");
 }
@@ -526,10 +559,10 @@ export function roundNotes(earlier) {
 }
 
 /** For a branch of mixed or unknown authors: where both reviewers look hardest. */
-export function mixedNotes(files) {
+export function mixedNotes(files, again = false) {
   if (!files?.length) return [];
   return [
-    "- MIXED AUTHORS: this branch was written by more than one company's models, or nobody can say who wrote part of it, so two reviewers from two companies each review all of it. Review the whole change as if you were the only one.",
+    `- MIXED AUTHORS: this branch was written by more than one company's models, or nobody can say who wrote part of it, so two reviewers from two companies each do this review in full. ${again ? "Answer every question above for the whole change, not for a share of it." : "Review the whole change as if you were the only one."}`,
     "- In these files, some of the work is not the builder's, or its author is unknown. Look hardest at them, and at every place the rest of the change calls them or is called by them:",
     ...files.map((file) => `    ${quoted(file)}`),
   ];
@@ -540,25 +573,50 @@ export function mixedNotes(files) {
 // How far apart the marks are in one file's patch, and how much of one command's output is
 // counted from each end: a session shows its model the two ends of a long output, not all of it.
 const MARK_EVERY = 4_000;
-const SEEN_OF_OUTPUT = 16_000;
+// Codex was seen to pass on at least the first 18,000 and the last 17,500 characters.
+const SEEN_OF_OUTPUT = 17_500;
 
 /** One file's patch with marks spread through it, so a session's log can show how much of it was printed. */
 export function markPatch(patch, tag) {
   // Bytes that are not UTF-8 are carried as they are. Elsewhere no character is cut in two.
   const text = asText(patch);
   const plain = text ?? patch.toString("latin1");
-  const { text: marked, codes } = addCodes(plain, tag, { from: 0, to: plain.length, every: MARK_EVERY });
-  return { bytes: Buffer.from(marked, text === null ? "latin1" : "utf8"), codes };
+  // None at the start: a mark counts for the text before it, and a patch opens with names, not
+  // with a change. The last one stands after the last line.
+  const { text: marked, codes } = addCodes(plain, tag, { from: null, to: plain.length, every: MARK_EVERY });
+  return { bytes: Buffer.from(marked, text === null ? "latin1" : "utf8"), codes, size: plain.length };
 }
 
 /**
- * How much of each file's patch a session's log shows it printing, from 0 to 1, by the marks
- * in it. Each belongs to one place in one patch, so no other file's text can stand in for
- * it. It says what was put in front of the reviewer, not what the reviewer made of it.
+ * How much of each file's patch a session's log shows, from 0 to 1, by the marks in it.
+ * `printed` is what its commands printed. `share` leaves out the middle of a long output,
+ * which may not have reached the model. Each mark belongs to one place in one patch, so no
+ * other file's text can stand in for it. It says what was put in front of the reviewer, not
+ * what the reviewer made of it.
  */
 export function readShare(patches, outputs) {
+  const all = outputs.join("\n");
   const seen = outputs.map((text) => (text.length <= 2 * SEEN_OF_OUTPUT ? text : `${text.slice(0, SEEN_OF_OUTPUT)}\n${text.slice(-SEEN_OF_OUTPUT)}`)).join("\n");
-  return patches.map(({ file, codes }) => ({ file, share: codes.filter((code) => seen.includes(code)).length / codes.length }));
+  const part = (codes, text) => codes.filter((code) => text.includes(code)).length / codes.length;
+  return patches.map(({ file, codes, size }) => ({ file, size, share: part(codes, seen), printed: part(codes, all) }));
+}
+
+// Past this size, such as generated output, reading less than half of a file only warns.
+const HUGE = 200_000;
+
+/**
+ * What the shares mean: `skipped`, files the reviewer never opened or left less than half
+ * read, which make the review worthless; `cut`, whether so much was printed in outputs too
+ * long to reach the model whole that the same is true; and `little`, the files to name as
+ * not certainly read in full.
+ */
+export function judgeReading(read) {
+  const total = (key) => read.reduce((sum, file) => sum + file[key] * file.size, 0);
+  return {
+    skipped: read.filter(({ printed, size }) => printed === 0 || (printed < 0.5 && size <= HUGE)),
+    cut: total("share") < 0.8 * total("printed"),
+    little: read.filter(({ share }) => share < 1),
+  };
 }
 
 /**

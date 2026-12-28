@@ -207,7 +207,9 @@ For everything else that is big:
     The two count only together: if one does not finish, neither counts. For commits nobody
     can account for, the owner first says yes to exactly those commits, in a decision record
     on main, and then the same two reviews happen. Nobody's yes covers work from a run that
-    broke its isolation, or a merge of work that is not on main.
+    broke its isolation, or a merge of work that is not on main. The one way such a merge
+    gets a review is the owner's word, when a follow-on build starts, on which companies
+    wrote everything up to it, the merged work included.
     - **The owner decides more here.** The lead never sets aside a finding a reviewer called
       blocking in the files the launcher names as not only the builder's: it is fixed, or the
       owner decides. And the merge always needs the owner's own yes.
@@ -216,7 +218,7 @@ For everything else that is big:
       lines get a reader from another company. A line both companies worked on has none that
       is fully outside, which is why the owner decides at the end.
     - It is a way out for work that is already mixed, not a permission. The lead still changes
-      nothing in work that gets an independent review (section 8).
+      nothing in work that gets an independent review, except approved wording (section 8).
   - **The reviewer sees every file the branch changes, or the review says what it did
     not see.** A file that cannot be read as text, such as a PDF, is left out only when
     the owner agrees to that version of that file, in a decision record on main. The
@@ -579,18 +581,22 @@ run what it did not run.
   - **Why:** skipping the builder saves a run and gives up a second pair of eyes. That is a
     risk for the owner to weigh, not the lead.
 - **Wording is the one thing the lead may change in any work,** before or after an
-  independent review, in the content files the owner listed in `lead_copy_paths`. All of
+  independent review, in the Markdown pages the owner listed in `lead_copy_paths`. All of
   these must hold:
-  - only the words people read change: no code, settings, labels, placeholders, links or
-    markup, and no price, number or other fact unless the owner gave that exact fact;
-  - the owner asked for the change or approved the exact words;
-  - the builder's turn has ended, and the edit is a commit of its own;
+  - only plain words in the page's prose change: no settings, placeholders, links, markup,
+    tables or code, and no price, number or other fact unless the owner gave that exact fact;
+  - the owner approved the exact words, old and new shown side by side. Asking for a change
+    is not approving words they have not seen;
+  - the builder's turn has ended, and the edit is a commit of its own, with nothing else in
+    it, whose message has the line `Owner-approved-wording: <date>`;
   - verify passes again on the new commit, prints it as `wording-only:`, and every expected
     check passes;
   - the write-up lists the edit and says the lead made it.
 
-  It never covers legal or privacy wording, a test, or a path only the owner may merge. If a
-  test holds the old words, the change goes to the builder.
+  It never covers legal, privacy or consent wording, wherever it stands, a test, or a path
+  that is read-only or only the owner may merge. If a test holds the old words, the change
+  goes to the builder. So does every edit the launcher does not print as `wording-only:`.
+  It is strict on purpose, and it can't tell whether the new words are true: the owner can.
   - **Why:** one reworded sentence once took a brief, a full builder run and a verify. A
     program can check that only words moved, and the owner can judge the words.
 - **The builder makes every other fix to work that gets an independent review,** before it and
@@ -646,7 +652,7 @@ hold:
 5. No product, usability, security, data or architecture question is left open.
 6. The result has not drifted from the approved scope.
 7. It merges without a conflict that needs a real decision. Purely mechanical text
-   conflicts are the lead's to resolve, except in work that gets an independent review:
+   conflicts are the lead's to resolve, with the owner's quick yes (section 8), except in work that gets an independent review:
    there the builder carries the work over to the new main, and whoever wrote it before
    stays its author.
 8. No other rule needs the owner: no sensitive area without a yes for this run, no
@@ -663,7 +669,8 @@ hold:
    one plain sentence on what changed, and asks once. Sign-off covers that one
    commit. Any later commit, including a merge from main or a conflict fix, needs
    it again, unless the only changes since are ones nobody sees or uses (tests,
-   comments); the write-up then says so and names both commits. A change with
+   comments), or wording-only commits whose exact words the owner approved (section 8);
+   the write-up then says so and names both commits. A change with
    nothing people see or use says so in the write-up.
 
 If any condition fails, the lead stops, tells the owner which one in the first line,

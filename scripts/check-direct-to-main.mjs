@@ -47,7 +47,8 @@ if (allowed.length === 0) {
   process.exit(1);
 }
 
-const outside = files.filter((file) => !matchesAny(file, allowed));
+// The app's own copy goes through a pull request, even in a folder that holds notes.
+const outside = files.filter((file) => !matchesAny(file, allowed) || matchesAny(file, settings.lead_copy_paths ?? []));
 if (outside.length) {
   process.stdout.write("These files may not go straight to main. Use a pull request:\n");
   for (const file of outside) process.stdout.write(`  ${file}\n`);

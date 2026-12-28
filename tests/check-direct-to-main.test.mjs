@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BASE_SETTINGS, git, makeProject } from "./helpers/temp-repo.mjs";
@@ -39,4 +39,15 @@ test("a brief with an unusual name passes (fails if quoted names are misread)", 
   git(main, "add", ".");
   const run = check(main);
   assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("listed page copy goes through a pull request even in a folder that holds notes (fails if it can go straight to main)", (t) => {
+  const main = project(t);
+  const file = path.join(main, "wyatt.settings.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), lead_copy_paths: ["docs/briefs/page*.md"] }));
+  mkdirSync(path.join(main, "docs", "briefs"), { recursive: true });
+  writeFileSync(path.join(main, "docs", "briefs", "page-one.md"), "page\n");
+  git(main, "add", "docs");
+  const run = check(main);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
 });

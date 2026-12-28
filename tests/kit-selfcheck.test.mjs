@@ -391,9 +391,9 @@ test("two reviews are a way out for mixed work, not a permission (fails if the o
 
 test("the lead changes nothing itself without a quick yes from the owner (fails if the question, or a limit on wording edits, is dropped)", () => {
   const rb = read("rulebook/RULEBOOK.md").replace(/\s+/g, " ");
-  for (const phrase of ["The owner says yes first, every time", "If the owner is not there to ask, the change goes to the builder", "One yes covers that change and nothing else", "the owner asked for the change or approved the exact words", "It never covers legal or privacy wording, a test, or a path only the owner may merge"]) assert.ok(rb.includes(phrase), `the rulebook lost: ${phrase}`);
+  for (const phrase of ["The owner says yes first, every time", "If the owner is not there to ask, the change goes to the builder", "One yes covers that change and nothing else", "the owner approved the exact words, old and new shown side by side", "It never covers legal, privacy or consent wording, wherever it stands, a test, or a path that is read-only or only the owner may merge", "`Owner-approved-wording: <date>`"]) assert.ok(rb.includes(phrase), `the rulebook lost: ${phrase}`);
   const skill = read("skills/wyatt-build/SKILL.md").replace(/\s+/g, " ");
   assert.match(skill, /Small, exact, in scope: ask the owner first/);
-  assert.match(skill, /Get the owner's yes to the exact words/);
+  assert.match(skill, /Never add that line without the yes/);
   assert.deepEqual(JSON.parse(read("templates/wyatt.settings.json")).lead_copy_paths, [], "a project gets copy paths its owner never approved");
 });

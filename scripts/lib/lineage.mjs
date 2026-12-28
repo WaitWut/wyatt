@@ -66,7 +66,9 @@ export function isLeadNote(file, change, leadPaths) {
   // Both what it is and what it was: removing a script is not a note either. Records made by
   // an older launcher lack the old mode; the commit they are compared with has it.
   const [mode, , oldMode = "000000"] = change.split(" ");
-  return matchesAny(file, leadPaths) && file.endsWith(".md") && !STEERS.test(file) && [mode, oldMode].every((m) => m === "100644" || m === "000000");
+  // An entry that starts with "!" takes files out again: a page of the app's own copy is no note.
+  const [out, within] = [leadPaths.filter((glob) => glob.startsWith("!")).map((glob) => glob.slice(1)), leadPaths.filter((glob) => !glob.startsWith("!"))];
+  return matchesAny(file, within) && !matchesAny(file, out) && file.endsWith(".md") && !STEERS.test(file) && [mode, oldMode].every((m) => m === "100644" || m === "000000");
 }
 
 /**
@@ -122,16 +124,17 @@ const authorsIn = (r) => [r.company, ...(r.carried_authors ?? [])];
 const statedAt = (commit, records) => records.filter((r) => r.role === "build" && r.earlier_tip === commit && Array.isArray(r.earlier_authors));
 
 /**
- * What runs that broke their isolation left behind: whole trees, and each file's version.
- * A version that a clean run also left at the same path is not theirs alone.
+ * What runs that broke their isolation left behind: whole trees, each file's version, each
+ * file they deleted, and the runs whose files could not be measured at all. What a clean
+ * run also did to the same path is not theirs alone.
  */
 function brokenWork(records) {
-  const wrote = (r) => Object.entries(r.changes ?? {}).map(([file, change]) => [file, change.split(" ")[1]]).filter(([, blob]) => blob && !/^0+$/.test(blob)).map(([file, blob]) => `${blob} ${file}`);
+  const wrote = (r) => Object.entries(r.changes ?? {}).map(([file, change]) => `${change.split(" ")[1]} ${file}`);
   const builds = records.filter((r) => ["build", "correct"].includes(r.role));
   const broken = builds.filter((r) => r.outcome === "isolation-failed");
   const files = new Set(broken.flatMap(wrote));
   if (files.size) for (const r of builds) if (BUILT.includes(r.outcome) && isClean(r)) wrote(r).forEach((key) => files.delete(key));
-  return { trees: new Set(broken.map((r) => r.content_tree).filter(Boolean)), files };
+  return { trees: new Set(broken.map((r) => r.content_tree).filter(Boolean)), files, unmeasured: broken.filter((r) => !r.content_tree && r.branch && r.start_commit) };
 }
 
 /**
@@ -139,7 +142,11 @@ function brokenWork(records) {
  * accept that work: it has to be made again.
  */
 function brokeIsolation(repo, commit, parent, records) {
-  const { trees, files } = brokenWork(records);
+  const { trees, files, unmeasured } = brokenWork(records);
+  // Nothing says what such a run left. So whatever its branch gained after it counts as its
+  // work, until a new build has started there, which takes a clean worktree.
+  const since = (r) => records.some((b) => b.role === "build" && b.branch === r.branch && b.created > r.created && isAncestor(repo, b.start_commit, parent));
+  if (parent && unmeasured.some((r) => isAncestor(repo, r.start_commit, parent) && isAncestor(repo, commit, `refs/heads/${r.branch}`) && !since(r))) return true;
   if (!trees.size && !files.size) return false;
   const tree = treeOf(repo, commit);
   if (trees.has(tree) && !(parent && treeOf(repo, parent) === tree)) return true;
@@ -155,25 +162,32 @@ const BROKEN = "it holds work from a run that broke out of its isolation";
  */
 function explain(repo, commit, scope) {
   const found = explainOnce(repo, commit, scope);
-  if (!found.why || !brokeIsolation(repo, commit, found.parent, scope.records)) return found;
+  // What a sound run left, and what git merged by itself, came from there. A note or a
+  // wording edit did not: a compromised run can have written those words.
+  if ((!found.why && (found.built || found.merged)) || !brokeIsolation(repo, commit, found.parent, scope.records)) return found;
   return { parent: found.parent, never: true, why: BROKEN };
 }
 
+// The line in a commit's message that says the owner approved its exact words. The lead
+// writes it, so it proves nothing. It keeps an edit nobody asked about, or one from before
+// Wyatt, from passing for an approved one by looking like it.
+const APPROVED = /^Owner-approved-wording: \d{4}-\d{2}-\d{2}$/m;
+
 /**
- * Whether a commit changes only wording, in files the owner lets the lead word
- * (`copyPaths`), beside notes of the lead's: `{ files, numbers }`, with the files where a
- * number changed. `{ why }` when every file is one of those but more than wording changed,
- * and null when it is some other kind of commit.
+ * Whether a commit changes only wording, all of it in files the owner lets the lead word
+ * (`copyPaths`): `{ files, numbers }`, with the files where a number changed. `{ why }` when
+ * every file is one of those but the commit is no approved wording edit, and null when it is
+ * some other kind of commit.
  */
-function wordingOnly(repo, changes, { leadPaths, copyPaths = [], ownerPaths = [] }) {
+function wordingOnly(repo, commit, changes, { copyPaths = [], protectedPaths = [] }) {
   const isText = plainText(repo);
-  const rest = Object.entries(changes).filter(([file, change]) => !(isLeadNote(file, change, leadPaths) && isText(change)));
+  const rest = Object.entries(changes);
   if (!rest.length || !rest.every(([file]) => matchesAny(file, copyPaths))) return null;
   const numbers = [];
   for (const [file, change] of rest) {
     const [mode, blob, oldMode, oldBlob] = change.split(" ");
     const no = (why) => ({ why: `it is meant as a wording edit, but in ${printable(file)} ${why}` });
-    if (matchesAny(file, ownerPaths)) return no("only the owner may merge a change (owner_only_merge_paths)");
+    if (matchesAny(file, protectedPaths)) return no("the lead may not edit: the settings keep it read-only or for the owner to merge");
     const wrong = STEERS.test(file) ? "it tells an agent how to behave" : notCopyFile(file);
     if (wrong) return no(`the lead may not edit: ${wrong}`);
     if (mode !== "100644" || oldMode !== "100644") return no("the file is added, removed or changes its type");
@@ -183,10 +197,11 @@ function wordingOnly(repo, changes, { leadPaths, copyPaths = [], ownerPaths = []
     if (why) return no(why);
     if (moved) numbers.push(file);
   }
+  if (!APPROVED.test(git(repo, "log", "-1", "--format=%B", commit).replaceAll("\r", ""))) return { why: "it changes only wording, but its message has no line `Owner-approved-wording: <date>`, so nothing says the owner approved these words" };
   return { files: rest.map(([file]) => file), numbers };
 }
 
-function explainOnce(repo, commit, { main, records, leadPaths, copyPaths, ownerPaths }) {
+function explainOnce(repo, commit, { main, records, leadPaths, copyPaths, protectedPaths }) {
   const [, ...parents] = git(repo, "rev-list", "--parents", "-n", "1", commit).trim().split(" ");
   const parent = parents[0];
   if (parents.length === 1) {
@@ -197,12 +212,12 @@ function explainOnce(repo, commit, { main, records, leadPaths, copyPaths, ownerP
     if (builds.length) return { parent, built: true, unchecked: true, why: "it comes from a correction that never checked whether someone changed the files between the builder's runs" };
     const changes = changesBetween(repo, parent, commit);
     if (Object.entries(changes).every(([file, change]) => isLeadNote(file, change, leadPaths) && plainText(repo)(change))) return { parent, companies: [] };
-    const wording = wordingOnly(repo, changes, { leadPaths, copyPaths, ownerPaths });
+    const wording = wordingOnly(repo, commit, changes, { copyPaths, protectedPaths });
     if (wording) return wording.why ? { parent, why: wording.why } : { parent, companies: [], wording };
     return { parent, why: "it is not what a recorded builder run left" };
   }
   if (parents.length === 2 && isAncestor(repo, parents[1], main)) {
-    return handMerged(repo, commit, parents) ? { parent, why: "it updates the branch from main but also holds edits of its own" } : { parent, companies: [] };
+    return handMerged(repo, commit, parents) ? { parent, why: "it updates the branch from main but also holds edits of its own" } : { parent, merged: true, companies: [] };
   }
   return { parent, never: true, why: parents.length ? "it merges work that is not on main" : "it has no parent" };
 }
@@ -227,7 +242,7 @@ function handMerged(repo, commit, parents) {
  *   - what a recorded build or correction left, on the commit it started from, with
  *     nothing added outside `leadPaths` (briefs and decision records, as `.md` files);
  *   - the lead's own, touching only `leadPaths`;
- *   - the lead's own, changing only wording in files the owner listed for that;
+ *   - the lead's own, changing only wording the owner approved, in files listed for that;
  *   - an update from main whose result is what git produces by itself, with no edits.
  * Anything else comes back with `why`. The owner's word covers everything below it, so the
  * walk ends there, with `earlier` set.
