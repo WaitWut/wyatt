@@ -161,10 +161,21 @@ test("an approval covers one version of one file, and never a submodule (fails i
   git(dir, "config", "grep.column", "true");
   git(dir, "config", "grep.lineNumber", "true");
   assert.equal(approvedLines(dir, git(dir, "rev-parse", "HEAD"), "docs/decisions").size, 1);
-  writeFileSync(path.join(dir, "docs/decisions/y.md"), "**Replaces:** `docs/decisions/x.md`\n");
-  git(dir, "add", "-A");
-  git(dir, "commit", "-qm", "take it back");
-  assert.equal(approvedLines(dir, git(dir, "rev-parse", "HEAD"), "docs/decisions").size, 0, "a replaced record still approved");
+  writeFileSync(path.join(dir, "docs/decisions/y.md"), "See the field **Replaces:** `docs/decisions/x.md` in the template.\n");
+  const count = () => {
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "more");
+    return approvedLines(dir, git(dir, "rev-parse", "HEAD"), "docs/decisions").size;
+  };
+  assert.equal(count(), 1, "a mention of the field took an approval back");
+  for (const field of ["**Replaces:** `docs/decisions/x.md`", "**Replaces:** `docs\\decisions\\x.md`", "**Replaces:** the earlier record,\r\n`docs/decisions/x.md`"]) {
+    writeFileSync(path.join(dir, "docs/decisions/y.md"), `# Y\r\n${field}\r\n`);
+    assert.equal(count(), 0, `still approved: ${field}`);
+  }
+  writeFileSync(path.join(dir, "docs/decisions/y.md"), "y\n");
+  writeFileSync(path.join(dir, "docs/decisions/x.md"), "x\n");
+  writeFileSync(path.join(dir, "docs/decisions/README.md"), `${line}\n`);
+  assert.equal(count(), 0, "an example in a README approved it");
   assert.equal(approvedLines(dir, null, "docs/decisions").size, 0);
 
   git(dir, "update-index", "--add", "--cacheinfo", `160000,${first},vendor`);

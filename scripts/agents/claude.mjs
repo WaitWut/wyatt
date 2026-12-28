@@ -175,6 +175,7 @@ export function readEvents(text) {
   let turnCompleted = false;
   let turnFailed = false;
   let finalText = null;
+  let lastReport = null;
   let inputTokens = null;
   const said = [];
   let results = 0;
@@ -237,6 +238,7 @@ export function readEvents(text) {
   }
   // The report must be what the model said, to its end, and all of it is kept.
   if (finalText !== null && turnCompleted) {
+    lastReport = finalText;
     const flat = (value) => value.replace(/\s+/g, " ").trim();
     if (flat(finalText) && flat(said.join("")).endsWith(flat(finalText))) finalText = said.join("\n\n");
     else {
@@ -265,6 +267,7 @@ export function readEvents(text) {
     turnFailed,
     errors,
     finalText,
+    lastReport,
     inputTokens,
     commands: [],
   };

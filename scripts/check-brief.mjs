@@ -217,12 +217,19 @@ function countLines(text) {
   return lines.length;
 }
 
+/** Where the "Must not change" bullet starts and ends, up to the next bold bullet. */
+function mustNotChangeBullet(files) {
+  const heading = /^[ \t]*-[ \t]+\*\*Must not change:?\*\*:?/m.exec(files);
+  if (!heading) return null;
+  const after = heading.index + heading[0].length;
+  const next = files.slice(after).search(/^[ \t]*-[ \t]+\*\*/m);
+  return { start: heading.index, end: next === -1 ? files.length : after + next };
+}
+
 /** The "Files" section without its "Must not change" bullet: what the brief may touch. */
 function withoutMustNotChange(files) {
-  const start = files.search(/^[ \t]*-[ \t]+\*\*Must not change:?\*\*:?/m);
-  if (start === -1) return files;
-  const next = files.slice(start + 1).search(/^[ \t]*-[ \t]+\*\*/m);
-  return files.slice(0, start) + (next === -1 ? "" : files.slice(start + 1 + next));
+  const bullet = mustNotChangeBullet(files);
+  return bullet ? files.slice(0, bullet.start) + files.slice(bullet.end) : files;
 }
 
 /** Text of a heading's section, up to the next heading of the same or higher level. */
@@ -245,12 +252,8 @@ function mustNotChangeText(markdown) {
   if (legacy) parts.push(legacy);
   const files = section(markdown, /^##\s+Files\s*$/m);
   if (files) {
-    const start = files.search(/^[ \t]*-[ \t]+\*\*Must not change:?\*\*:?/m);
-    if (start !== -1) {
-      const tail = files.slice(start);
-      const next = tail.slice(1).search(/^[ \t]*-[ \t]+\*\*/m);
-      parts.push(next === -1 ? tail : tail.slice(0, next + 1));
-    }
+    const bullet = mustNotChangeBullet(files);
+    if (bullet) parts.push(files.slice(bullet.start, bullet.end));
   }
   return parts.join("\n");
 }

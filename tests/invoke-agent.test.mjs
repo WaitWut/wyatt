@@ -845,10 +845,14 @@ test("a review leaves a file out only with the owner's approval of that exact fi
 
 test("a reviewer that reads files doesn't get what the owner left out either (fails if the snapshot or the diff still holds it)", { skip: !windows && "the self-check is Windows only" }, (t) => {
   const settings = { ...CLAUDE_REVIEW, review: { ...V2.review, sensitive_red_team: undefined, red_team: { agent: "codex", model: "gpt-test-big" } } };
-  const p = setup(t, { settings });
+  const p = setup(t, { settings, files: { ...FILES, "assets/pay.mjs": "export const pay = 1;\n", "notes.txt": "readable before\n" } });
   const { dir } = p.tree("byhand");
   writeFileSync(path.join(dir, "older.mjs"), "x\n");
   writeFileSync(path.join(dir, "plan.pdf"), "%PDF-1.7\n\u0000secret-in-the-pdf\n");
+  // A folder on main becomes a file here, and what was in it goes away.
+  rmSync(path.join(dir, "assets"), { recursive: true });
+  writeFileSync(path.join(dir, "assets"), "\u0000now a file");
+  writeFileSync(path.join(dir, "notes.txt"), "\u0000now binary");
   const tip = commitAll(dir, "older");
   const run = p.launch(dir, ["run", "--worktree", dir, "--start", tip, "--brief", BRIEF, "--tier", "default", "--earlier-tip", tip, "--earlier-authors", "anthropic", "--prompt-file", p.prompt]);
   assert.equal(p.launch(dir, ["verify", "--run", runId(run.stdout)]).status, 0);
@@ -857,14 +861,19 @@ test("a reviewer that reads files doesn't get what the owner left out either (fa
   assert.equal(before.status, 0, before.out);
   assert.match(before.stdout, /^not-text: "plan\.pdf"/m);
   const { now } = recordOf(p, before.stdout).review_files.find((f) => f.file === "plan.pdf");
-  decide(p, "docs/decisions/pdf.md", `WYATT-NOT-SHOWN: branch "wyatt/byhand" added "plan.pdf" 000000->100644 ${"0".repeat(40)}->${now}\n`);
+  const lines = [`WYATT-NOT-SHOWN: branch "wyatt/byhand" added "plan.pdf" 000000->100644 ${"0".repeat(40)}->${now}`, `WYATT-NOT-SHOWN: branch "wyatt/byhand" added "assets" 000000->100644 ${"0".repeat(40)}->${git(dir, "rev-parse", "HEAD:assets")}`, `WYATT-NOT-SHOWN: branch "wyatt/byhand" changed "notes.txt" 100644->100644 ${git(dir, "rev-parse", "origin/main:notes.txt")}->${git(dir, "rev-parse", "HEAD:notes.txt")}`];
+  decide(p, "docs/decisions/pdf.md", `${lines.join("\n")}\n`);
   const after = red();
   assert.match(after.stdout, /^outcome: partial$/m, after.out);
   const record = recordOf(p, after.stdout);
   assert.equal(existsSync(path.join(record.snapshot, "plan.pdf")), false, "the snapshot holds the file");
   assert.ok(existsSync(path.join(record.snapshot, "older.mjs")));
-  assert.doesNotMatch(readFileSync(path.join(record.snapshot, ".wyatt-review", "builder-diff.patch"), "utf8"), /plan\.pdf/);
-  assert.match(p.calls().at(-1).prompt, /NOT SHOWN[^\n]*\n {4}"plan\.pdf"/);
+  assert.doesNotMatch(readFileSync(path.join(record.snapshot, ".wyatt-review", "builder-diff.patch"), "utf8"), /plan\.pdf|now a file|now binary/);
+  assert.match(readFileSync(path.join(record.snapshot, ".wyatt-review", "builder-diff.patch"), "utf8"), /-export const pay = 1;/, "leaving out a file hid what was deleted from the folder it replaced");
+  const old = p.calls().at(-1).prompt.match(/"notes\.txt".*, at (\S+)/)?.[1];
+  assert.equal(readFileSync(path.join(record.snapshot, old), "utf8"), "readable before\n");
+  assert.equal(record.review_files.find((f) => f.file === "notes.txt").shown, false, "a file whose new version nobody saw counts as reviewed");
+  assert.match(p.calls().at(-1).prompt, /NOT SHOWN[^]*\n {4}"plan\.pdf"/);
 });
 
 test("a review counts only when everything sent is shown to have arrived (fails if a cut-short read passes)", { skip: !windows && "the self-check is Windows only" }, (t) => {
@@ -941,11 +950,14 @@ test("a set of code changes can't pass as a proposal (fails if finished work can
     return p.launch(p.project.main, ["review", "--role", "red-team", "--commit", "HEAD", "--prompt-file", p.prompt, "--input", file]);
   };
   assert.match(review("plan.md", "# Plan\n\ndiff --git a/x b/x\n").stderr, /a set of code changes, not a proposal/);
+  assert.match(review("plan.md", "\ufeff@@ -1 +1 @@\n-a\n+b\n").stderr, /not a proposal/, "a byte order mark hid a diff");
+  assert.match(review("plan.md", Buffer.from("caf\xe9\n", "latin1")).stderr, /not UTF-8 text/);
+  assert.equal(review("plan.md", "Two ways:\n\n--- the old one\n+++ the new one\n").status, 0, "a comparison was taken for a diff");
   assert.match(review("plan.md", "Look:\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n").stderr, /not a proposal/);
   assert.match(review("work.patch", "anything\n").stderr, /not a proposal/);
   assert.match(review("plan.md", "Do this:\n\n    diff --git a/x b/x\n").stderr, /not a proposal/, "an indented diff passed");
   assert.match(review("plan.md", "@@ -1,2 +1,2 @@\n-a\n+b\n").stderr, /not a proposal/);
-  assert.match(review("plan.md", Buffer.from("\ufeffdiff --git a/x b/x\n", "utf16le")).stderr, /UTF-16/);
+  assert.match(review("plan.md", Buffer.from("\ufeffdiff --git a/x b/x\n", "utf16le")).stderr, /not UTF-8 text/);
   writeFileSync(p.prompt, "Review this:\ndiff --git a/x b/x\n");
   assert.match(review("plan.md", "# Plan\n").stderr, /The prompt .* not a proposal/, "a diff in the prompt passed");
   writeFileSync(p.prompt, "Do the brief.\n");
@@ -968,6 +980,11 @@ test("the no-tools reviewer's report is read strictly (fails if summarized mater
   assert.ok(read(says({ not: "text" }), result("a")).unexpected.length, "an answer that is not text was let through");
   assert.equal(read(says("a"), result(" ")).turnCompleted, false, "an empty report passed");
   assert.equal(read(says("a"), result("a", { usage: undefined })).inputTokens, null);
+  assert.equal(read(says("WYATT-CODES: x"), says("Merge."), result("Merge.")).lastReport, "Merge.", "codes from an earlier message stood in for the report's own");
+  const unread = (answer) => unreadPart({ codes: ["aaaaaaaa", "bbbbbbbb"], length: 16 }, { inputTokens: 9 }, answer);
+  const line = "WYATT-CODES: aaaaaaaa bbbbbbbb";
+  for (const good of [`Fine.\n${line}`, `**${line}**\n\n\u53ef\u4ee5\u5408\u5e76`, `Fine.\n\`WYATT-CODES\`: aaaaaaaa, bbbbbbbb`]) assert.equal(unread(good), null, good);
+  for (const bad of [line, `${line}\naaaaaaaa bbbbbbbb`, `Fine.\n${line}\n${line} cccccccc`, "Fine.\nWYATT-CODES aaaaaaaa bbbbbbbb", `Fine.\n${line} cccccccc`, "Fine. aaaaaaaa bbbbbbbb"]) assert.ok(unread(bad), bad);
   assert.ok(unreadPart({ codes: ["ab"], length: 100 }, { inputTokens: null }, "ab"), "a session that never said how much it read passed");
 });
 
@@ -1071,6 +1088,15 @@ test("every commit since main is accounted for (fails if foreign work, a merge w
     const undone = rawChanges(`:${mode} 000000 abc 0 D\0docs/decisions/a.md\0`);
     assert.equal(sameWork({}, undone, lead), false);
   }
+  // Nor is a note that is not text, whether it comes or goes.
+  writeFileSync(path.join(dir, "docs/decisions/blob.md"), "\u0000x");
+  commitAll(dir);
+  assert.ok(trace([build]).unexplained, "binary data passed as a note");
+  rmSync(path.join(dir, "docs/decisions/blob.md"));
+  commitAll(dir);
+  assert.equal(trace([build]).unexplained.commit, git(dir, "rev-parse", "HEAD"), "removing binary data passed as a note");
+  git(dir, "reset", "-q", "--hard", "HEAD^^");
+  assert.equal(sameWork({}, { "docs/decisions/a.md": "100644 abc 000000 0" }, lead, () => false), false, "binary data beside the builder's work passed as a note");
   assert.ok(sameWork({ "a.mjs": "100644 abc" }, { "a.mjs": "100644 abc 000000" }, lead), "an older launcher's record no longer matches its own work");
 
   writeFileSync(path.join(p.main, "other.txt"), "main moved\n");

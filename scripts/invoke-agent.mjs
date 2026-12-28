@@ -61,7 +61,7 @@
 import { GIT, systemProgram } from "./lib/no-cwd-exe.mjs";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { copyFileSync, createWriteStream, existsSync, linkSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, createWriteStream, existsSync, linkSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,7 +72,7 @@ import * as codex from "./agents/codex.mjs";
 import { agentEnv } from "./lib/agent-env.mjs";
 import { COMPANIES, LEAD_COMPANY, companyOf } from "./lib/companies.mjs";
 import { ensureDir, homePath, loadMachine, machineFile, readJson, writeJson, wyattHome } from "./lib/home.mjs";
-import { BUILT, branchBase, isClean, isHandMerged, leadCommit, namedCompanies, printable, rawChanges, recordedAuthors, sameWork, traceAuthors } from "./lib/lineage.mjs";
+import { BUILT, branchBase, isClean, isHandMerged, leadCommit, namedCompanies, plainText, printable, rawChanges, recordedAuthors, sameWork, traceAuthors } from "./lib/lineage.mjs";
 import { MATERIAL_LIMIT, approvedLines, composeWork, describe, inputMaterial, inspect, largest, notAProposal, quoted, roundNotes, sortEntries, stillShown, workPrompt } from "./lib/material.mjs";
 import { Refusal } from "./lib/refusal.mjs";
 import { loadTrustedSettings } from "./lib/settings.mjs";
@@ -632,9 +632,10 @@ export function unreadPart({ codes, length }, events, answer) {
   const missing = codes.flatMap((code, i) => (answer.includes(code) ? [] : [i + 1]));
   if (missing.length) return `the reply lacks reading code(s) ${missing.join(", ")} of ${codes.length}`;
   const lines = answer.split(/\r?\n/);
-  const isCodes = (line) => /^\W*WYATT-CODES\b/.test(line);
-  if (!lines.some((line) => isCodes(line) && (line.match(/\b[0-9a-f]{8}\b/g) ?? []).join() === codes.join())) return "the reply has no WYATT-CODES line with every reading code in order";
-  if (!lines.some((line) => !isCodes(line) && /\w/.test(line))) return "the reply holds the reading codes and no review";
+  const given = lines.filter((line) => /^\W*WYATT-CODES\W*:/.test(line));
+  if (given.length !== 1 || (given[0].split(":").slice(1).join(":").match(/\w+/g) ?? []).join() !== codes.join()) return "the reply does not have exactly one WYATT-CODES line with every reading code in order";
+  const rest = codes.reduce((text, code) => text.replaceAll(code, ""), lines.filter((line) => line !== given[0]).join("\n"));
+  if (!/\p{L}{2}/u.test(rest)) return "the reply holds the reading codes and no review";
   if (!(events.inputTokens >= length / CHARS_PER_TOKEN_AT_MOST)) return `the session reports ${events.inputTokens ?? "no count of"} input tokens for a prompt of ${length} characters`;
   return null;
 }
@@ -691,7 +692,7 @@ async function session(record, agent, { cwd, prompt, adapterRole, env, codes = n
   }
   record.outcome = judgeOutcome({ role: record.role, ...result, resultFile: record.result_file, startedAt, events, expectedSession: record.resumed_session ?? null });
   if (codes && record.outcome === "completed") {
-    const unread = unreadPart({ codes, length: prompt.length }, events, events.finalText ?? "");
+    const unread = unreadPart({ codes, length: prompt.length }, events, events.lastReport ?? "");
     if (unread) {
       record.outcome = "incomplete-read";
       record.unread = unread;
@@ -991,24 +992,28 @@ function pick(object, keys) {
 function editedBetweenRuns(ctx, previous) {
   const scratch = ensureDir(homePath("tmp", `before-${newRunId()}`));
   try {
-    const now = contentOf(previous.worktree, scratch);
-    const lineage = previous.build_run ?? previous.id;
-    let records;
-    try {
-      records = projectRecords(ctx);
-    } catch (error) {
-      // A damaged record, perhaps another project's, must not stop a correction. Only a
-      // review needs the answer, and it takes "cannot say" for a no.
-      if (error instanceof Refusal) return null;
-      throw error;
-    }
-    const left = records.filter((r) => ["build", "correct"].includes(r.role) && (r.build_run ?? r.id) === lineage && r.content_tree && r.outcome !== "isolation-failed");
-    const same = left.filter((r) => r.content_tree === now.tree || (r.changes && sameWork(r.changes, now.changes, leadPaths(ctx))));
-    if (same.some(isClean)) return false;
-    return same.length && !same.some((r) => r.edited_between_runs) ? null : true;
+    return withContent(previous.worktree, scratch, (now) => editedSince(ctx, previous, now));
   } finally {
     rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
   }
+}
+
+function editedSince(ctx, previous, now) {
+  const isText = plainText(previous.worktree, now.env);
+  const lineage = previous.build_run ?? previous.id;
+  let records;
+  try {
+    records = projectRecords(ctx);
+  } catch (error) {
+    // A damaged record, perhaps another project's, must not stop a correction. Only a
+    // review needs the answer, and it takes "cannot say" for a no.
+    if (error instanceof Refusal) return null;
+    throw error;
+  }
+  const left = records.filter((r) => ["build", "correct"].includes(r.role) && (r.build_run ?? r.id) === lineage && r.content_tree && r.outcome !== "isolation-failed");
+  const same = left.filter((r) => r.content_tree === now.tree || (r.changes && sameWork(r.changes, now.changes, leadPaths(ctx), isText)));
+  if (same.some(isClean)) return false;
+  return same.length && !same.some((r) => r.edited_between_runs) ? null : true;
 }
 
 async function followUpSession(opts, role) {
@@ -1256,6 +1261,8 @@ async function cmdReview(opts) {
   const company = checkCompany(ctx, model, role, { authors, agent });
   // Without a builder run, nothing here knows who wrote the work. So this route takes a
   // proposal only, read against main: a branch's work can't come in by leaving the run out.
+  let prompt = null;
+  const inputBytes = new Map();
   if (!builderRun) {
     if (!opts.input?.length) throw new Refusal("A review without --builder-run reads a proposal. Give it with --input. To review a builder's work, give the build's run id with --builder-run.");
     if (!gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", commit, pinnedMain(ctx))) {
@@ -1269,10 +1276,12 @@ async function cmdReview(opts) {
         throw new Refusal(`Cannot read the input ${input}: ${error.message}`);
       }
       const why = notAProposal(path.basename(input), bytes);
+      inputBytes.set(input, bytes);
       if (why) throw new Refusal(`The ${input === opts["prompt-file"] ? "prompt" : "input"} ${path.basename(input)} ${why}.`);
     }
   }
-  const prompt = readPrompt(opts["prompt-file"]);
+  // What was checked is what is sent, not the file read a second time.
+  prompt = inputBytes.get(opts["prompt-file"])?.toString("utf8") ?? readPrompt(opts["prompt-file"]);
   const record = newRecord({
     role,
     project: ctx.mainRoot,
@@ -1309,7 +1318,7 @@ async function cmdReview(opts) {
       earlier &&= earlier([...sorted.shown, ...sorted.leftOut.filter(stillShown), ...(agent.adapter.noTools ? [] : sorted.blocked)]);
       record.round = earlier?.round ?? 1;
       record.not_shown = sorted.leftOut.map((entry) => ({ file: entry.file, described: describe(entry), approved_in: entry.approved_in, before: entry.oldBlob, now: entry.newBlob }));
-      record.review_files = sorted.entries.map((entry) => ({ file: entry.file, kind: entry.kind, now: entry.newBlob, mode: entry.newMode, shown: !sorted.leftOut.some((e) => e.file === entry.file && !stillShown(e)) }));
+      record.review_files = sorted.entries.map((entry) => ({ file: entry.file, kind: entry.kind, now: entry.newBlob, mode: entry.newMode, shown: !sorted.leftOut.some((e) => e.file === entry.file && stillShown(e) !== "after") }));
     }
     if (agent.adapter.noTools) {
       // Nothing to read: the work goes in the prompt, and the session starts in an
@@ -1326,7 +1335,7 @@ async function cmdReview(opts) {
         record.prompt_length = work.prompt.length;
         return start(work.prompt, work.codes);
       }
-      const material = inputMaterial(opts.input, { budget: MATERIAL_LIMIT - prompt.length });
+      const material = inputMaterial(opts.input, { budget: MATERIAL_LIMIT - prompt.length, contents: inputBytes });
       record.material_sha256 = sha256(material.text);
       record.material_files = material.files;
       record.material_tag = material.tag;
@@ -1342,8 +1351,9 @@ async function cmdReview(opts) {
       const name = path.basename(input);
       if (inputs.some((entry) => entry.name === name)) throw new Refusal(`Two inputs are both called ${name}.`);
       ensureDir(reviewDir);
-      copyFileSync(input, path.join(reviewDir, name));
-      inputs.push({ name, sha256: sha256(readFileSync(input)) });
+      const bytes = inputBytes.get(input);
+      writeFileSync(path.join(reviewDir, name), bytes);
+      inputs.push({ name, sha256: sha256(bytes) });
       say(`input: .wyatt-review/${name}`);
     }
     let told = prompt;
@@ -1358,7 +1368,13 @@ async function cmdReview(opts) {
         if (entry.hidden.includes("after")) rmSync(path.join(snapshot, entry.file), { force: true });
         if (stillShown(entry) !== "before") continue;
         ensureDir(reviewDir);
-        writeFileSync(path.join(reviewDir, `old-version-${i + 1}.txt`), entry.before.text);
+        // Straight from git to the file, whatever its size.
+        const to = openSync(path.join(reviewDir, `old-version-${i + 1}.txt`), "w");
+        try {
+          execFileSync(GIT, ["cat-file", "blob", entry.oldBlob], { cwd: ctx.mainRoot, stdio: ["ignore", to, "pipe"] });
+        } finally {
+          closeSync(to);
+        }
         say(`input: .wyatt-review/old-version-${i + 1}.txt`);
         entry.old_at = `.wyatt-review/old-version-${i + 1}.txt`;
       }
@@ -1369,7 +1385,14 @@ async function cmdReview(opts) {
       ];
       if (added.length) told = `${prompt.trimEnd()}\n\nFrom Wyatt's launcher:\n${added.join("\n")}\n`;
       const without = leftOut.length ? ["--", ".", ...leftOut.map((entry) => `:(top,exclude,literal)${entry.file}`)] : [];
-      const diff = execFileSync(GIT, [...GIT_DIFF, "--binary", range.base, commit, ...without], { cwd: ctx.mainRoot, maxBuffer: 256 * 1024 * 1024 });
+const changesIn = (args, ...paths) => execFileSync(GIT, [...GIT_DIFF, ...args, range.base, commit, ...paths], { cwd: ctx.mainRoot, maxBuffer: 256 * 1024 * 1024 });
+      let diff = changesIn(["--binary"], ...without);
+      // Leaving out a file also leaves out what was in a folder of the same name before.
+      // So count what the diff covers, and add every change it lacks.
+      const covered = new Set(changesIn(["--name-only", "-z"], ...without).toString("utf8").split("\0"));
+      for (const entry of sorted.entries) {
+        if (!covered.has(entry.file) && !leftOut.some((e) => e.file === entry.file)) diff = Buffer.concat([diff, changesIn(["--binary"], "--", `:(top,literal)${entry.file}`)]);
+      }
       const name = "builder-diff.patch";
       if (inputs.some((entry) => entry.name === name)) throw new Refusal(`An input is already called ${name}.`);
       ensureDir(reviewDir);

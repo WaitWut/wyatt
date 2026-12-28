@@ -222,7 +222,7 @@ function recordLines(repo, commit, folder, text) {
       const [where, line = ""] = hit.split("\0");
       return [where.slice(commit.length + 1), line.replace(/\r$/, "")];
     })
-    .filter(([where]) => where.endsWith(".md"));
+    .filter(([where]) => where.endsWith(".md") && !/(?:^|\/)(?:readme|index|template)\.md$/i.test(where));
 }
 
 /**
@@ -232,10 +232,19 @@ function recordLines(repo, commit, folder, text) {
 export function approvedLines(repo, commit, folder) {
   const found = new Map();
   if (!commit) return found;
-  const replaced = new Set(
-    recordLines(repo, commit, folder, "**Replaces:**").flatMap(([where, line]) => [...line.matchAll(/[^\s`(),[\]]+\.md\b/g)].map(([name]) => path.posix.basename(name)).filter((name) => name !== path.posix.basename(where))),
-  );
-  for (const [where, line] of recordLines(repo, commit, folder, MARK)) {
+  const approving = recordLines(repo, commit, folder, MARK);
+  if (!approving.length) return found;
+  const replaced = new Set();
+  for (const where of new Set(recordLines(repo, commit, folder, "**Replaces:**").map(([file]) => file))) {
+    // The field as the template has it: at the start of a line, up to the next field or a blank line.
+    const text = runGit(repo, ["cat-file", "blob", `${commit}:${where}`]).toString("utf8").replace(/\r\n/g, "\n");
+    for (const [, field] of text.matchAll(/^\*\*Replaces:\*\*((?:(?!\n[ \t]*\n|\n\*\*)[^])*)/gm)) {
+      for (const [name] of field.replaceAll("\\", "/").matchAll(/[^\s`(),[\]]+\.md\b/g)) {
+        if (path.posix.basename(name) !== path.posix.basename(where)) replaced.add(path.posix.basename(name));
+      }
+    }
+  }
+  for (const [where, line] of approving) {
     if (line.startsWith(MARK) && !replaced.has(path.posix.basename(where))) found.set(line, where);
   }
   return found;
@@ -543,10 +552,14 @@ export function workPrompt(repo, sorted, { from, to, branch, instructions, limit
  * checked for them. It catches a diff pasted by habit, not one disguised on purpose.
  */
 export function notAProposal(name, bytes) {
-  if (identify(name, bytes).type === "UTF-16 text") return "is UTF-16 text. Save it as UTF-8";
+  const text = asText(bytes);
+  if (text === null) {
+    // A picture or a PDF can go to a reviewer that reads files. Anything else must be text.
+    return /image|PDF/.test(identify(name, bytes).type) ? null : "is not UTF-8 text. Save it as UTF-8";
+  }
   const lead = "^[ \\t>]*";
-  const diff = new RegExp(`${lead}(?:diff --git |@@ -\\d+(?:,\\d+)? \\+\\d+(?:,\\d+)? @@|--- .*\\r?\\n[ \\t>]*\\+\\+\\+ )`, "m");
-  if (!/\.(?:diff|patch)$/i.test(name) && !diff.test(bytes.toString("utf8"))) return null;
+  const diff = new RegExp(`${lead}(?:diff --git |@@ -\\d+(?:,\\d+)? \\+\\d+(?:,\\d+)? @@)`, "m");
+  if (!/\.(?:diff|patch)$/i.test(name) && !diff.test(text.replace(/^\ufeff/, ""))) return null;
   return "holds a set of code changes, not a proposal. Finished work is reviewed with --role red-team and --builder-run, which checks who wrote it and what was left out. In a proposal, describe the change in words or show the new code";
 }
 
@@ -554,7 +567,7 @@ export function notAProposal(name, bytes) {
  * A proposal and the files it names, as tagged text for a reviewer with no tools. Each
  * input must be readable as UTF-8 text, and the whole must fit the budget.
  */
-export function inputMaterial(inputs, { budget = MATERIAL_LIMIT } = {}) {
+export function inputMaterial(inputs, { budget = MATERIAL_LIMIT, contents = new Map() } = {}) {
   const tag = randomBytes(6).toString("hex");
   const parts = [begins(tag)];
   const files = [];
@@ -568,7 +581,7 @@ export function inputMaterial(inputs, { budget = MATERIAL_LIMIT } = {}) {
       const stat = statSync(input);
       if (!stat.isFile()) throw new Error("not a regular file");
       if (stat.size > budget) throw new Refusal(`The input ${name} is ${stat.size} bytes, more than a reviewer with no tools is handed whole (${budget}).`);
-      bytes = readFileSync(input);
+      bytes = contents.get(input) ?? readFileSync(input);
     } catch (error) {
       if (error instanceof Refusal) throw error;
       throw new Refusal(`Cannot read the input ${input}: ${error.message}`);

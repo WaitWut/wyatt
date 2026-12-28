@@ -30,6 +30,7 @@ test("a sensitive brief says which files its reviewer can't read (fails if the o
   await fails(brief(says("Payments", ""), PAY), /must be filled in/);
   await fails(brief(says("Payments", "none"), `${PAY}\n- **May add:** \`docs/plan.pdf\``), /docs\/plan\.pdf cannot be shown/);
   await passes(brief(says("Payments", "none."), PAY));
+  await passes(brief(says("none", "none"), "- **May change:** `src/other/a.mjs`").replace("- **Must not", " - **Must not"));
   await passes(brief(says("none", "none"), "- **May change:** `src/other/logo.png`"));
   await passes(brief(says("none", "none"), "- **May change:** `src/other/a.mjs`\n").replaceAll("\n", "\r\n"));
   await fails(brief(says("Payments", "none / each path."), PAY).replaceAll("\n", "\r\n"), /must be filled in/);
