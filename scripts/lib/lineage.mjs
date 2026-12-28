@@ -74,6 +74,9 @@ function buildsOf(repo, commit, parent, records, leadPaths) {
  */
 export const isClean = (r) => r.role === "build" || r.edited_between_runs === false;
 
+/** Who wrote what a run left: its own company, and any whose earlier work it carried over to a new main. */
+const authorsIn = (r) => [r.company, ...(r.carried_authors ?? [])];
+
 /** Runs that carry the owner's word on who wrote everything up to and including this commit. */
 const statedAt = (commit, records) => records.filter((r) => r.role === "build" && r.earlier_tip === commit && Array.isArray(r.earlier_authors));
 
@@ -84,9 +87,9 @@ function explain(repo, commit, { main, records, leadPaths }) {
   if (parents.length === 1) {
     const builds = buildsOf(repo, commit, parent, records, leadPaths);
     const clean = builds.filter(isClean);
-    if (clean.length) return { parent, companies: clean.map((r) => r.company) };
-    if (builds.some((r) => r.edited_between_runs)) return { parent, why: "someone changed the builder's files between its runs" };
-    if (builds.length) return { parent, unchecked: true, why: "it comes from a correction that never checked whether someone changed the files between the builder's runs" };
+    if (clean.length) return { parent, built: true, companies: clean.flatMap(authorsIn) };
+    if (builds.some((r) => r.edited_between_runs)) return { parent, built: true, edited: true, why: "someone changed the builder's files between its runs" };
+    if (builds.length) return { parent, built: true, unchecked: true, why: "it comes from a correction that never checked whether someone changed the files between the builder's runs" };
     if (Object.keys(changesBetween(repo, parent, commit)).every((file) => matchesAny(file, leadPaths))) return { parent, companies: [] };
     return { parent, why: "it is not what a recorded builder run left" };
   }
@@ -139,7 +142,7 @@ export function recordedAuthors(repo, base, tip, records, leadPaths = []) {
   for (const line of git(repo, "rev-list", "--parents", `${base}..${tip}`).trim().split("\n").filter(Boolean)) {
     const [commit, ...parents] = line.split(" ");
     for (const r of statedAt(commit, records)) r.earlier_authors.forEach((company) => found.set(company, commit));
-    if (parents.length === 1) for (const r of buildsOf(repo, commit, parents[0], records, leadPaths)) found.set(r.company, commit);
+    if (parents.length === 1) for (const r of buildsOf(repo, commit, parents[0], records, leadPaths)) authorsIn(r).forEach((company) => found.set(company, commit));
   }
   return found;
 }
@@ -152,11 +155,18 @@ export function recordedAuthors(repo, base, tip, records, leadPaths = []) {
 export function leadCommit(repo, tip, { main, records, leadPaths = [] }) {
   const builds = records.filter((r) => ["build", "correct"].includes(r.role) && r.start_commit);
   const onBranch = (r) => r.branch && isAncestor(repo, tip, `refs/heads/${r.branch}`);
-  const after = (r, parent) => isAncestor(repo, r.start_commit, parent) && (!isAncestor(repo, r.start_commit, main) || onBranch(r));
+  const after = (r, parent) =>
+    (isAncestor(repo, r.start_commit, parent) && (!isAncestor(repo, r.start_commit, main) || onBranch(r))) || (Boolean(r.earlier_tip) && isAncestor(repo, r.earlier_tip, parent));
+  let unexplained = null;
   let commit = tip;
   while (commit && !isAncestor(repo, commit, main) && !statedAt(commit, records).length) {
-    const { parent, why, unchecked } = explain(repo, commit, { main, records, leadPaths });
-    if (why && !unchecked && parent && builds.some((r) => after(r, parent))) return { commit, why };
+    const { parent, why, unchecked, edited, built } = explain(repo, commit, { main, records, leadPaths });
+    // What the builder left names its own branch, whatever the branch is called now.
+    if (built && unexplained) return unexplained;
+    if (why && !unchecked) {
+      if (edited || (parent && builds.some((r) => after(r, parent)))) return { commit, why };
+      unexplained ??= { commit, why };
+    }
     commit = parent;
   }
   return null;

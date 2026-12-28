@@ -13,7 +13,7 @@ import { companyOf } from "../scripts/lib/companies.mjs";
 import { agentEnv } from "../scripts/lib/agent-env.mjs";
 import { resolveShim } from "../scripts/agents/shim.mjs";
 import { readEvents, sessionArgs } from "../scripts/agents/codex.mjs";
-import { leadCommit, rawChanges, recordedAuthors, traceAuthors } from "../scripts/lib/lineage.mjs";
+import { isHandMerged, leadCommit, rawChanges, recordedAuthors, traceAuthors } from "../scripts/lib/lineage.mjs";
 import { compareProbe, EXPECTED, judgeOutcome, lockWorktree, readProbe, readVerdict } from "../scripts/invoke-agent.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -472,6 +472,17 @@ test("a no-tools Claude red-teams verified work from the pull request's diff and
   const plain = asProposal("--commit", "HEAD", "--input", proposal);
   assert.equal(plain.status, 0, plain.out);
   assert.equal(p.calls().at(-1).agent, undefined, "a plain red team went to the sensitive reviewer");
+  // The same while the settings are still a draft, not on main yet.
+  const settings = path.join(p.project.main, "wyatt.settings.json");
+  const text = readFileSync(settings);
+  git(p.project.main, "rm", "-q", "wyatt.settings.json");
+  commitAll(p.project.main, "no settings yet");
+  git(p.project.main, "push", "-q");
+  writeFileSync(settings, text);
+  const draft = (commit) => p.launch(p.project.main, ["review", "--role", "red-team", "--prompt-file", p.prompt, "--commit", commit, "--input", proposal], { WYATT_SETUP: "1" });
+  assert.match(draft("wyatt/sensitive").stderr, /is not on refs\/remotes\/origin\/main/, "setup mode let unmerged work through");
+  const allowed = draft("HEAD");
+  assert.equal(allowed.status, 0, allowed.out);
 });
 
 test("the builder can fix what a red team found and a second round reads the result (fails if the lead has to write the fix)", { skip: !windows && "the self-check is Windows only" }, (t) => {
@@ -871,7 +882,13 @@ test("every commit since main is accounted for (fails if foreign work, a merge w
   const lead1 = (records) => leadCommit(dir, merge, { main: git(p.main, "rev-parse", "origin/main"), records, leadPaths: lead });
   assert.equal(lead1([{ ...build, branch: "wyatt/trace" }])?.commit, merge);
   assert.equal(lead1([]), null, "work from before Wyatt was called the lead's");
-  assert.equal(lead1([{ ...build, branch: "wyatt/another" }]), null, "another branch's build counted as this one's");
+  assert.equal(lead1([{ ...build, branch: "wyatt/gone" }])?.commit, merge, "a branch that was renamed or deleted lost what Wyatt knew of it");
+  assert.equal(lead1([{ ...build, branch: "wyatt/another", content_tree: "0", changes: {} }]), null, "another branch's build counted as this one's");
+  const edited = { ...build, role: "correct", branch: "wyatt/gone", edited_between_runs: true };
+  const built = git(dir, "rev-parse", `${merge}^1^1`);
+  assert.equal(leadCommit(dir, built, { main: git(p.main, "rev-parse", "origin/main"), records: [edited], leadPaths: lead })?.commit, built, "an edited correction was forgotten once its branch was gone");
+  assert.ok(isHandMerged(dir, merge) && !isHandMerged(dir, built));
+  assert.ok(lead1([edited]), "an edited correction was forgotten once its branch was gone");
   assert.deepEqual([...recordedAuthors(dir, start, "HEAD", [build], lead).keys()], ["openai"], "a known author was forgotten");
   assert.deepEqual(Object.keys(rawChanges(":000000 100644 0 abc A\0__proto__\0")), ["__proto__"], "a file named __proto__ went missing");
 });
@@ -887,7 +904,8 @@ test("a build on commits nobody recorded needs the owner's word on who wrote the
   assert.match(build(old.dir, tip, ...word(tip, "unknown")).stderr, /does not know the company/);
   assert.match(build(old.dir, tip, ...word(tip, "")).stderr, /is empty/);
   assert.match(build(old.dir, tip, ...word(tip, "none,openai")).stderr, /one or the other/);
-  assert.match(build(old.dir, tip, "--earlier-authors", "openai").stderr, /go together/);
+  assert.match(build(old.dir, tip, "--earlier-authors", "openai").stderr, /needs --earlier-tip/);
+  assert.match(build(old.dir, tip, "--earlier-tip", tip).stderr, /needs --earlier-authors/);
   const ok = build(old.dir, tip, ...word(tip, "openai"));
   assert.equal(ok.status, 0, ok.out);
   assert.match(ok.stdout, /^earlier-authors: openai, up to [0-9a-f]{40} \(stated by the owner, not confirmed\)$/m);
@@ -914,17 +932,21 @@ test("a build on commits nobody recorded needs the owner's word on who wrote the
   assert.throws(() => git(clash.dir, "merge", "-q", "--no-edit", "origin/main"));
   writeFileSync(path.join(clash.dir, "README.md"), "settled\n");
   const settled = commitAll(clash.dir, "update from main");
-  assert.match(build(clash.dir, settled, ...word(before, "openai")).stderr, new RegExp(`cannot tell who wrote commit ${settled}: .*edits of its own`));
-  assert.match(build(clash.dir, settled, ...word(settled, "openai")).stdout, /^check-with-owner: .* merge with edits made by hand/m);
+  const settledRun = build(clash.dir, settled, ...word(before, "openai"));
+  assert.equal(settledRun.status, 0, `work that needs no independent review could not go on: ${settledRun.out}`);
+  assert.match(settledRun.stdout, new RegExp(`^no-independent-review: commit ${settled} .*edits of its own`, "m"));
+  assert.match(build(clash.dir, settled).stdout, /^no-independent-review: /m, "a second build on the same branch could not go on, or did not say");
+  assert.match(build(clash.dir, settled, ...word(settled, "openai")).stderr, /came after Wyatt started building/, "stretching the owner's word over the settled conflict worked");
 
   const fresh = p.tree("fresh");
-  assert.match(build(fresh.dir, fresh.start, ...word(fresh.start, "openai")).stderr, /starts on main/);
+  assert.match(build(fresh.dir, fresh.start, ...word(fresh.start, "openai")).stderr, /already on main/);
 
   const landed = landWork(p, "own");
   writeFileSync(path.join(landed.work.dir, "extra.mjs"), "x\n");
   const mixed = commitAll(landed.work.dir, "slipped in");
   assert.match(build(landed.work.dir, mixed, ...word(mixed, "anthropic")).stderr, /records say openai wrote/);
   assert.match(build(landed.work.dir, mixed, ...word(mixed, "openai")).stderr, new RegExp(`Commit ${mixed} came after Wyatt started building`), "the owner's word cleared the lead's own commit");
+  assert.match(build(landed.work.dir, mixed).stdout, new RegExp(`^no-independent-review: commit ${mixed} `, "m"));
 });
 
 test("the reviewer comes from no author's company, whatever run id is given (fails if the lead's edits, earlier authors or a correction can hide who wrote part of a branch)", { skip: !windows && "the self-check is Windows only" }, (t) => {
@@ -974,4 +996,17 @@ test("the reviewer comes from no author's company, whatever run id is given (fai
   assert.equal(p.launch(fixed.dir, ["verify", "--run", runId(corrected.stdout)]).status, 0);
   commitAll(fixed.dir);
   assert.match(red("fixed", runId(corrected.stdout)).stderr, /written by anthropic and openai/, "a correction forgot who wrote the branch");
+
+  // The same older work, carried over to main by Codex, is still Claude's.
+  const source = old("source");
+  for (const [name, extra] of [["stated", ["--earlier-authors", "anthropic"]], ["unstated", []]]) {
+    const { dir, start } = p.tree(name);
+    const run = p.launch(dir, ["run", "--worktree", dir, "--start", start, "--brief", BRIEF, "--tier", "default", "--earlier-tip", source.tip, ...extra, "--prompt-file", p.prompt], writes({ "older.mjs": "x\n", "more.mjs": "y\n" }));
+    // The second time, the owner's word is already in the records.
+    assert.match(run.stdout, name === "stated" ? /^earlier-authors: anthropic, .*stated by the owner/m : /^earlier-authors: anthropic, .*from the run records/m, run.out);
+    const next = p.launch(dir, ["correct", "--run", runId(run.stdout), "--prompt-file", p.prompt], writes({ "more.mjs": "z\n" }));
+    assert.equal(p.launch(dir, ["verify", "--run", runId(next.stdout)]).status, 0);
+    commitAll(dir);
+    assert.match(red(name, runId(next.stdout)).stderr, /written by anthropic and openai/, "carrying work over lost its author");
+  }
 });

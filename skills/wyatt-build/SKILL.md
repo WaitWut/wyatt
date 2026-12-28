@@ -179,7 +179,8 @@ Mark each finding **blocking** or **note**.
    1. Run the `sensitive-red-team-command` and `sensitive-red-team-prompt` blocks, as
       section 4 of `templates/dispatch.md` describes. The launcher refuses unless the
       newest verify run passed on exactly the committed content, and refuses a reviewer
-      from the builder's company; a fresh session from your own company is allowed.
+      from any author's company. A fresh session from your own company is allowed only when
+      your company wrote none of the work.
    2. Sort every finding into blocking or note, by the rulebook's list and not by the
       reviewer's label. Put the notes in one issue. Do not fix them.
    3. Nothing blocking: the review is done. Go to step 4.
@@ -223,7 +224,8 @@ the checks, not a new review. After any other change to the branch, verify it an
 review round again, within the two-round limit. If the update conflicts, do not settle it
 yourself in work that needs an independent review, because the launcher will not review your
 edits: undo it with `git merge --abort`, and have the builder carry the work over in a fresh
-build on main.
+build on main. Dispatch that with `carry-over-dispatch-command`, so the work's authors stay
+its authors.
 
 **Sensitive area, single brief.** Ask one question now, in place of the start-of-run
 question and the sign-off below: show the result, name the area and what could go wrong
@@ -303,8 +305,9 @@ nobody left to review it. Tell the owner that before the build, not after.
    branch's latest commit stays the one the owner's answer covers. If main conflicts with it
    and the work needs an independent review, do not settle the conflict yourself: that makes
    you an author. Undo the update with `git merge --abort`, and use a normal build on main
-   instead, whose brief tells the builder to carry the old branch's work over. In other
-   work, settle a purely mechanical conflict, and ask the owner about a real decision.
+   instead, whose brief tells the builder to carry the old branch's work over. Dispatch it
+   with `carry-over-dispatch-command` and the owner's answer, so whoever wrote the old
+   branch still can't review it. In other work, settle a purely mechanical conflict, and ask the owner about a real decision.
 5. **If a long log pushes the review over the size limit,** do this before the build: move
    the branch's new entries into dated files in the decisions folder and put the log back to
    main's version, in a commit of your own.

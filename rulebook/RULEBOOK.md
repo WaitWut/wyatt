@@ -592,7 +592,8 @@ hold:
 6. The result has not drifted from the approved scope.
 7. It merges without a conflict that needs a real decision. Purely mechanical text
    conflicts are the lead's to resolve, except in work that gets an independent review:
-   there the builder carries the work over to the new main (section 8).
+   there the builder carries the work over to the new main, and whoever wrote it before
+   stays its author.
 8. No other rule needs the owner: no sensitive area without a yes for this run, no
    always-the-owner's path, no no-deploy window.
 9. **The owner has signed off on any change people see or use**, for the commit

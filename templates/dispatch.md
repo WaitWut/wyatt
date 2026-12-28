@@ -52,6 +52,21 @@ node '{launcher}' run --worktree '{worktree}' --start {start commit} --earlier-t
 ```
 <!-- /wyatt:copy-only -->
 
+For a build on main whose brief carries work over from a branch that could not be updated,
+use this one, so the work's authors stay its authors. `{old tip}` is that branch's latest
+commit. When Wyatt built that branch, leave out `--earlier-authors '{companies}'` and the
+launcher reads the authors from its own records.
+
+<!-- wyatt:copy-only carry-over-dispatch-command -->
+```powershell
+Set-Location -LiteralPath '{repo_root}'
+node '{launcher}' run --worktree '{worktree}' --start {main commit} --earlier-tip {old tip} --earlier-authors '{companies}' --brief '{briefs}/{brief file}' --tier {tier} --effort {effort} --prompt-file '{prompt file}'
+```
+<!-- /wyatt:copy-only -->
+
+A `no-independent-review:` line means the branch holds a change of the lead's own. Work that
+needs an independent review stops there.
+
 Keep the run id from the `wyatt-run:` line. Corrections, questions and verify runs
 take it. Read the report at the `result:` path. The `outcome:` line is the
 launcher's own judgement, from the agent's exit code, a completed turn in its log and
