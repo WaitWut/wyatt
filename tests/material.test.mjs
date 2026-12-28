@@ -71,7 +71,7 @@ test("every version of every file can be rebuilt exactly from the text (fails if
 });
 
 test("a code inside a long line never cuts a character in two (fails if an emoji reaches the reviewer broken, or stops the review)", (t) => {
-  const line = "\u{1f600}".repeat(60_000);
+  const line = "\u{1f600}".repeat(80_000);
   const { dir, commits: [from, even, odd] } = history(t, { "x.txt": "x\n" }, { "a.txt": line }, { "a.txt": `x${line}` });
   for (const to of [even, odd]) assert.equal(prompt(dir, from, to).codes.length, 3);
 });
