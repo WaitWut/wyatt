@@ -100,8 +100,8 @@ reset, upgrade your plan, or go ahead without it this once.
 
 `sensitive_red_team` is the reviewer for sensitive work, when it should differ from
 `red_team`. With a Codex builder it is the `claude` agent and a Claude model, such as
-the lead's own. Without it, the launcher uses `red_team`, and refuses it when it
-comes from the builder's company.
+the lead's own. Without it, or when its company wrote part of the work, the launcher uses
+`red_team`, and refuses that too when it comes from an author's company.
 
 The launcher red-teams only work that was verified and committed: some commit on the
 branch must hold exactly what a passed verify run measured. It reviews what the pull

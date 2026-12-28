@@ -156,7 +156,10 @@ Mark each finding **blocking** or **note**.
 ## 4. Correct
 
 - Small, exact, in scope: fix it yourself after the builder's turn has ended, and
-  record it for the write-up. Never after an independent review has read the work.
+  record it for the write-up. Never in work that gets an independent review (section 5,
+  step 3), before that review or after it: send even a one-line fix to the builder. The
+  launcher refuses to review a branch that holds your own edits, apart from files under
+  `direct_to_main_paths`.
 - Needs implementation or judgement: send it back to the same session with the
   `correction-command` and `correction-prompt` blocks, if rulebook section 8 allows a
   correction here. If it does not: a new brief.
@@ -176,7 +179,8 @@ Mark each finding **blocking** or **note**.
    1. Run the `sensitive-red-team-command` and `sensitive-red-team-prompt` blocks, as
       section 4 of `templates/dispatch.md` describes. The launcher refuses unless the
       newest verify run passed on exactly the committed content, and refuses a reviewer
-      from the builder's company; a fresh session from your own company is allowed.
+      from any author's company. A fresh session from your own company is allowed only when
+      your company wrote none of the work.
    2. Sort every finding into blocking or note, by the rulebook's list and not by the
       reviewer's label. Put the notes in one issue. Do not fix them.
    3. Nothing blocking: the review is done. Go to step 4.
@@ -217,7 +221,11 @@ Put the independent review from section 5 in the write-up: its run id, the commi
 covers, what was blocking and what became an issue. An update from main that merged
 without a conflict and changed none of this change's files needs a new verify run and
 the checks, not a new review. After any other change to the branch, verify it and run a
-review round again, within the two-round limit.
+review round again, within the two-round limit. If the update conflicts, do not settle it
+yourself in work that needs an independent review, because the launcher will not review your
+edits: undo it with `git merge --abort`, and have the builder carry the work over in a fresh
+build on main. Dispatch that with `carry-over-dispatch-command`, so the work's authors stay
+its authors.
 
 **Sensitive area, single brief.** Ask one question now, in place of the start-of-run
 question and the sign-off below: show the result, name the area and what could go wrong
@@ -266,12 +274,18 @@ Use this for an open branch from an older workflow. A follow-on build on top of 
 Wyatt a run id, and verify and the independent review then cover everything the branch
 changes since main, including the older work. The steps above apply except as said here.
 
-**First, who wrote it?** The launcher records only the builder's company as the author and
-picks a reviewer from another one. It cannot see who wrote the older commits. So use this
-route only if the builder's company's model wrote the whole branch, apart from small fixes
-by the lead. Ask the owner if the commits don't settle it. If the lead's company wrote a
-real part of it, or nobody knows, stop and ask the owner what to do: the reviewer could be
-checking its own company's work.
+**First, who wrote it?** The launcher has no record of the older commits, so it needs the
+owner's word. Show the owner who the commits credit and ask which companies' models wrote
+the branch. Every company that wrote any of it counts, however small its part, and a fix
+you made counts as yours. If nobody knows, stop and ask the owner what to do. Give the
+answer when you dispatch, with the `follow-on-dispatch-command` block: the companies, or
+`none` when people wrote it all, and the old branch's latest commit, which is the last one
+the answer covers. The launcher then picks a reviewer from none of them, and refuses if the
+settings have none. If it prints `check-with-owner:`, settle that with the owner before
+going on.
+
+With a Codex builder and a Claude reviewer, a branch Claude wrote and Codex then fixes has
+nobody left to review it. Tell the owner that before the build, not after.
 
 1. **One at a time, from the bottom.** Where branches are stacked, take the lowest one all
    the way to merged before starting the next.
@@ -287,8 +301,13 @@ checking its own company's work.
    what it checked.
 4. **Prepare the worktree** as in section 2, on a new branch with the usual prefix, but
    starting at the old branch's latest commit instead of main. Then update it from main,
-   before the build. If main conflicts with it in a way that needs a real decision, ask the
-   owner. The commit after the update is the run's start commit.
+   before the build. The commit after the update is the run's start commit; the old
+   branch's latest commit stays the one the owner's answer covers. If main conflicts with it
+   and the work needs an independent review, do not settle the conflict yourself: that makes
+   you an author. Undo the update with `git merge --abort`, and use a normal build on main
+   instead, whose brief tells the builder to carry the old branch's work over. Dispatch it
+   with `carry-over-dispatch-command` and the owner's answer, so whoever wrote the old
+   branch still can't review it. In other work, settle a purely mechanical conflict, and ask the owner about a real decision.
 5. **If a long log pushes the review over the size limit,** do this before the build: move
    the branch's new entries into dated files in the decisions folder and put the log back to
    main's version, in a commit of your own.
