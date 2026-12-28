@@ -1493,7 +1493,7 @@ test("a check belongs to one version of the launcher, and a breach withdraws the
 });
 
 const COPY_FILES = { ...FILES, "content/home.md": "# Welcome in\n\nPay {amount} today.\n", "content/legal/shop.md": "Old words here.\n", "content/fixed.md": "Old words here.\n", "app.mjs": "export const a = 1;\n" };
-const COPY = { ...CLAUDE_REVIEW, lead_copy_paths: ["content/*.md", "content/legal/*.md", "docs/decisions/page*.md", "app.mjs"], owner_only_merge_paths: ["content/legal/**"], read_only_paths: ["content/fixed.md"] };
+const COPY = { ...CLAUDE_REVIEW, direct_to_main_paths: ["docs/decisions/**"], lead_copy_paths: ["content/*.md", "content/legal/*.md", "docs/decisions/page*.md", "app.mjs"], owner_only_merge_paths: ["content/legal/**"], read_only_paths: ["content/fixed.md"] };
 const APPROVED = "reword\n\nOwner-approved-wording: 2026-01-02";
 
 test("the lead may reword listed page copy without becoming an author, and nothing else (fails if other edits ride along, or an app that lists nothing changes)", { skip: !windows && "the self-check is Windows only" }, (t) => {
