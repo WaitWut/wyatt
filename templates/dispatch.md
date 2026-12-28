@@ -40,6 +40,18 @@ node '{launcher}' run --worktree '{worktree}' --start {start commit} --brief '{b
 ```
 <!-- /wyatt:copy-only -->
 
+For a follow-on build on a branch Wyatt didn't build, use this command instead.
+`{companies}` is the owner's answer on who wrote the branch, such as `openai` or
+`anthropic,openai`, or `none` when no company's model wrote any of it. `{old tip}` is the
+full id of the old branch's latest commit, before any update from main.
+
+<!-- wyatt:copy-only follow-on-dispatch-command -->
+```powershell
+Set-Location -LiteralPath '{repo_root}'
+node '{launcher}' run --worktree '{worktree}' --start {start commit} --earlier-tip {old tip} --earlier-authors '{companies}' --brief '{briefs}/{brief file}' --tier {tier} --effort {effort} --prompt-file '{prompt file}'
+```
+<!-- /wyatt:copy-only -->
+
 Keep the run id from the `wyatt-run:` line. Corrections, questions and verify runs
 take it. Read the report at the `result:` path. The `outcome:` line is the
 launcher's own judgement, from the agent's exit code, a completed turn in its log and
@@ -194,8 +206,9 @@ prompt instead, and no snapshot. For a proposal, which
 the lead wrote, it must be a model from a company other than the lead's, approved in
 `data_sharing`; the launcher refuses anything else. Save the proposal to a file outside the repository and pass it with
 `--input`: the reviewer finds it at `.wyatt-review/{file name}` in the snapshot, so
-fill `{proposal file}` with that path. `{commit}` is the commit the review reads,
-usually main. Run twice, each a fresh session: once with `--role second-opinion`
+fill `{proposal file}` with that path. `{commit}` is the commit the review reads. It must be
+on main and pushed: the launcher refuses this route for unmerged work, because it does not
+check who wrote it. Run twice, each a fresh session: once with `--role second-opinion`
 and the `second-opinion-prompt`, once with `--role red-team` and the
 `red-team-prompt`.
 
@@ -221,9 +234,9 @@ refuses a reviewer from any author's company. It also refuses when a commit sinc
 not a builder run's own work, an update from main without edits, or the lead's change to
 `direct_to_main_paths`. A reviewer that reads files finds
 that diff at `.wyatt-review/builder-diff.patch`; a reviewer with no tools gets it
-in its prompt. Here the builder wrote what is reviewed, so the lead's company is allowed,
-always in a fresh session. It uses `review.sensitive_red_team` from the settings
-when that is set, otherwise `review.red_team`. Use the
+in its prompt. The lead's company is allowed when it wrote none of the work, always in a
+fresh session. The launcher uses `review.sensitive_red_team` from the settings when that is
+set and its company is not an author, otherwise `review.red_team`. Use the
 `sensitive-red-team-prompt`: the launcher adds the diff and the whole of each file
 it touches to the end of it, so a reviewer with no tools, such as Claude on Windows,
 sees the same work. Put the run id and both commits in the write-up.

@@ -197,7 +197,8 @@ For everything else that is big:
     main from its own run records, and refuses when it finds one it cannot explain or a
     reviewer from any author's company. For commits from before Wyatt it takes the
     owner's word, given when a follow-on build starts, and records it as "stated by the
-    owner, not confirmed".
+    owner, not confirmed". That covers the commits the owner was asked about and no later
+    one. Every company that wrote any part counts, however small.
     - **Why:** it once assumed the builder wrote the whole branch. Whether the lead had
       written part of it was left to the lead to notice, and a model misses that about
       its own work.
@@ -590,7 +591,8 @@ hold:
 5. No product, usability, security, data or architecture question is left open.
 6. The result has not drifted from the approved scope.
 7. It merges without a conflict that needs a real decision. Purely mechanical text
-   conflicts are the lead's to resolve.
+   conflicts are the lead's to resolve, except in work that gets an independent review:
+   there the builder carries the work over to the new main (section 8).
 8. No other rule needs the owner: no sensitive area without a yes for this run, no
    always-the-owner's path, no no-deploy window.
 9. **The owner has signed off on any change people see or use**, for the commit

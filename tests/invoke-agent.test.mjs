@@ -13,7 +13,7 @@ import { companyOf } from "../scripts/lib/companies.mjs";
 import { agentEnv } from "../scripts/lib/agent-env.mjs";
 import { resolveShim } from "../scripts/agents/shim.mjs";
 import { readEvents, sessionArgs } from "../scripts/agents/codex.mjs";
-import { recordedAuthors, traceAuthors } from "../scripts/lib/lineage.mjs";
+import { leadCommit, rawChanges, recordedAuthors, traceAuthors } from "../scripts/lib/lineage.mjs";
 import { compareProbe, EXPECTED, judgeOutcome, lockWorktree, readProbe, readVerdict } from "../scripts/invoke-agent.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -324,6 +324,7 @@ test("a review reads a snapshot without ignored files, from an approved company 
   const { project, launch, calls, tree, prompt, home } = setup(t);
   writeFileSync(path.join(project.main, ".gitignore"), ".wyatt-worktrees/\nsecret.env\n");
   git(project.main, "commit", "-qam", "ignore secrets");
+  git(project.main, "push", "-q");
   writeFileSync(path.join(project.main, "secret.env"), "KEY=1\n");
   const proposal = path.join(home, "proposal.md");
   writeFileSync(proposal, "# Proposal\n");
@@ -461,7 +462,14 @@ test("a no-tools Claude red-teams verified work from the pull request's diff and
   // The lead's own company may red-team the builder's work, but not by the other routes.
   assert.equal(p.redTeam({}, ["--input", p.prompt]).status, 2, "a proposal rode along on a red team of the builder's work");
   assert.equal(p.launch(p.project.main, ["review", "--role", "second-opinion", "--builder-run", p.buildId, "--commit", "wyatt/sensitive", "--prompt-file", p.prompt]).status, 2);
-  const plain = p.launch(p.project.main, ["review", "--role", "red-team", "--commit", "HEAD", "--prompt-file", p.prompt]);
+  const proposal = path.join(p.home, "proposal.md");
+  writeFileSync(proposal, "# Proposal\n");
+  const asProposal = (...extra) => p.launch(p.project.main, ["review", "--role", "red-team", "--prompt-file", p.prompt, ...extra]);
+  // Leaving out the builder run must not get unmerged work reviewed unchecked.
+  assert.match(asProposal("--commit", "wyatt/sensitive").stderr, /without --builder-run reads a proposal/);
+  assert.match(asProposal("--commit", "wyatt/sensitive", "--input", proposal).stderr, /is not on refs\/remotes\/origin\/main/);
+  assert.match(asProposal("--commit", "wyatt/sensitive", "--builder-run", "").stderr, /--builder-run is empty/);
+  const plain = asProposal("--commit", "HEAD", "--input", proposal);
   assert.equal(plain.status, 0, plain.out);
   assert.equal(p.calls().at(-1).agent, undefined, "a plain red team went to the sensitive reviewer");
 });
@@ -782,9 +790,10 @@ test("a follow-on build on a branch Wyatt didn't build gets the older work revie
   git(p.project.main, "push", "-q");
 
   for (const { name, dir } of branches) {
+    const tip = git(dir, "rev-parse", "HEAD");
     git(dir, ...as, "merge", "-q", "--no-edit", "origin/main");
     const start = git(dir, "rev-parse", "HEAD");
-    const run = p.launch(dir, ["run", "--worktree", dir, "--start", start, "--brief", BRIEF, "--tier", "default", "--earlier-authors", "openai", "--prompt-file", p.prompt], name === "adds" ? writes({ "follow-on.mjs": "export const followOn = 4;\n" }) : {});
+    const run = p.launch(dir, ["run", "--worktree", dir, "--start", start, "--brief", BRIEF, "--tier", "default", "--earlier-tip", tip, "--earlier-authors", "openai", "--prompt-file", p.prompt], name === "adds" ? writes({ "follow-on.mjs": "export const followOn = 4;\n" }) : {});
     assert.equal(run.status, 0, run.out);
     const verify = p.launch(dir, ["verify", "--run", runId(run.stdout)]);
     assert.equal(verify.status, 0, verify.out);
@@ -822,7 +831,11 @@ test("every commit since main is accounted for (fails if foreign work, a merge w
   assert.ok(trace([{ ...build, role: "verify" }]).unexplained, "a verify run vouched for the author");
   assert.ok(trace([{ ...build, start_commit: "0".repeat(40) }]).unexplained, "the same files on another starting point passed");
   assert.ok(trace([{ ...build, outcome: "isolation-failed" }]).unexplained, "a run that broke isolation vouched for its work");
-  assert.match(trace([{ ...build, edited_between_runs: true }]).unexplained.why, /between its runs/);
+  const correction = { ...build, id: "c1", role: "correct" };
+  assert.deepEqual(trace([{ ...correction, edited_between_runs: false }]).companies, ["openai"]);
+  assert.match(trace([{ ...correction, edited_between_runs: true }]).unexplained.why, /between its runs/);
+  for (const old of [correction, { ...correction, edited_between_runs: null }]) assert.match(trace([old]).unexplained.why, /never checked/, "a correction from an older launcher passed as checked");
+  assert.deepEqual(trace([build, { ...build, id: "b9", company: "google" }]).companies, ["google", "openai"], "one of two recorded authors was dropped");
 
   // A decision record may ride along in the same commit. Anything else may not.
   mkdirSync(path.join(dir, "docs/decisions"), { recursive: true });
@@ -849,12 +862,18 @@ test("every commit since main is accounted for (fails if foreign work, a merge w
   amend();
   assert.match(trace([build]).unexplained.why, /edits of its own/);
 
-  const stated = { id: "b2", role: "build", outcome: "completed", company: "openai", start_commit: git(dir, "rev-parse", "HEAD"), earlier_authors: ["anthropic", "openai"] };
-  assert.deepEqual(trace([build, stated]), { companies: ["anthropic", "openai"], stated: ["b2"], unexplained: null });
-  writeFileSync(path.join(dir, "b.mjs"), "b\n");
-  commitAll(dir);
-  assert.ok(trace([build, stated]).unexplained, "the owner's word covered a commit made after it");
+  // The owner's word covers the commit it names and what came before, nothing later.
+  const word = (tip) => ({ id: "b2", role: "build", outcome: "completed", company: "openai", start_commit: git(dir, "rev-parse", "HEAD"), earlier_tip: tip, earlier_authors: ["anthropic", "openai"] });
+  const merge = git(dir, "rev-parse", "HEAD");
+  assert.deepEqual(trace([build, word(merge)]), { companies: ["anthropic", "openai"], stated: ["b2"], unexplained: null });
+  assert.equal(trace([build, word(git(dir, "rev-parse", "HEAD^1"))]).unexplained.commit, merge, "the owner's word covered an update made after it");
+  // On a branch Wyatt was already building, what is not the builder's is the lead's.
+  const lead1 = (records) => leadCommit(dir, merge, { main: git(p.main, "rev-parse", "origin/main"), records, leadPaths: lead });
+  assert.equal(lead1([{ ...build, branch: "wyatt/trace" }])?.commit, merge);
+  assert.equal(lead1([]), null, "work from before Wyatt was called the lead's");
+  assert.equal(lead1([{ ...build, branch: "wyatt/another" }]), null, "another branch's build counted as this one's");
   assert.deepEqual([...recordedAuthors(dir, start, "HEAD", [build], lead).keys()], ["openai"], "a known author was forgotten");
+  assert.deepEqual(Object.keys(rawChanges(":000000 100644 0 abc A\0__proto__\0")), ["__proto__"], "a file named __proto__ went missing");
 });
 
 test("a build on commits nobody recorded needs the owner's word on who wrote them (fails if they can be built on, or a known author left out)", { skip: !windows && "the self-check is Windows only" }, (t) => {
@@ -863,20 +882,49 @@ test("a build on commits nobody recorded needs the owner's word on who wrote the
   writeFileSync(path.join(old.dir, "older.mjs"), "x\n");
   const tip = commitAll(old.dir, "older\n\nCo-Authored-By: Claude <noreply@example.invalid>");
   const build = (dir, start, ...extra) => p.launch(dir, ["run", "--worktree", dir, "--start", start, "--brief", BRIEF, "--tier", "default", "--prompt-file", p.prompt, ...extra]);
+  const word = (last, ...companies) => ["--earlier-tip", last, ...companies.flatMap((company) => ["--earlier-authors", company])];
   assert.match(build(old.dir, tip).stderr, /cannot tell who wrote commit/);
-  assert.match(build(old.dir, tip, "--earlier-authors", "unknown").stderr, /does not know the company/);
-  assert.match(build(old.dir, tip, "--earlier-authors", "").stderr, /is empty/);
-  const ok = build(old.dir, tip, "--earlier-authors", "openai");
+  assert.match(build(old.dir, tip, ...word(tip, "unknown")).stderr, /does not know the company/);
+  assert.match(build(old.dir, tip, ...word(tip, "")).stderr, /is empty/);
+  assert.match(build(old.dir, tip, ...word(tip, "none,openai")).stderr, /one or the other/);
+  assert.match(build(old.dir, tip, "--earlier-authors", "openai").stderr, /go together/);
+  const ok = build(old.dir, tip, ...word(tip, "openai"));
   assert.equal(ok.status, 0, ok.out);
-  assert.match(ok.stdout, /^earlier-authors: openai \(stated by the owner, not confirmed\)$/m);
+  assert.match(ok.stdout, /^earlier-authors: openai, up to [0-9a-f]{40} \(stated by the owner, not confirmed\)$/m);
   assert.match(ok.stdout, /^check-with-owner: commit [0-9a-f]{40} "older" names anthropic/m, "a commit that credits another company went unsaid");
+
+  const people = p.tree("people");
+  writeFileSync(path.join(people.dir, "older.mjs"), "x\n");
+  const byHand = commitAll(people.dir, "typed by hand");
+  const none = build(people.dir, byHand, ...word(byHand, "none"));
+  assert.match(none.stdout, /^earlier-authors: none, up to /m, none.out);
+
+  const both = p.tree("both");
+  writeFileSync(path.join(both.dir, "older.mjs"), "x\n");
+  const last = commitAll(both.dir, "older");
+  assert.match(build(both.dir, last, ...word(last, "anthropic", "openai")).stdout, /^earlier-authors: anthropic, openai, /m, "naming the companies one by one lost one");
+
+  // A conflict the lead settles after the owner's answer is the lead's own work.
+  const clash = p.tree("clash");
+  writeFileSync(path.join(clash.dir, "README.md"), "branch\n");
+  const before = commitAll(clash.dir, "older");
+  writeFileSync(path.join(p.project.main, "README.md"), "main\n");
+  commitAll(p.project.main, "main moves on");
+  git(p.project.main, "push", "-q");
+  assert.throws(() => git(clash.dir, "merge", "-q", "--no-edit", "origin/main"));
+  writeFileSync(path.join(clash.dir, "README.md"), "settled\n");
+  const settled = commitAll(clash.dir, "update from main");
+  assert.match(build(clash.dir, settled, ...word(before, "openai")).stderr, new RegExp(`cannot tell who wrote commit ${settled}: .*edits of its own`));
+  assert.match(build(clash.dir, settled, ...word(settled, "openai")).stdout, /^check-with-owner: .* merge with edits made by hand/m);
+
   const fresh = p.tree("fresh");
-  assert.match(build(fresh.dir, fresh.start, "--earlier-authors", "openai").stderr, /starts on main/);
+  assert.match(build(fresh.dir, fresh.start, ...word(fresh.start, "openai")).stderr, /starts on main/);
 
   const landed = landWork(p, "own");
   writeFileSync(path.join(landed.work.dir, "extra.mjs"), "x\n");
   const mixed = commitAll(landed.work.dir, "slipped in");
-  assert.match(build(landed.work.dir, mixed, "--earlier-authors", "anthropic").stderr, /records say openai wrote/);
+  assert.match(build(landed.work.dir, mixed, ...word(mixed, "anthropic")).stderr, /records say openai wrote/);
+  assert.match(build(landed.work.dir, mixed, ...word(mixed, "openai")).stderr, new RegExp(`Commit ${mixed} came after Wyatt started building`), "the owner's word cleared the lead's own commit");
 });
 
 test("the reviewer comes from no author's company, whatever run id is given (fails if the lead's edits, earlier authors or a correction can hide who wrote part of a branch)", { skip: !windows && "the self-check is Windows only" }, (t) => {
@@ -896,6 +944,10 @@ test("the reviewer comes from no author's company, whatever run id is given (fai
   git(p.work.dir, "reset", "-q", p.work.start);
   const swept = p.launch(p.work.dir, ["correct", "--run", p.buildId, "--prompt-file", p.prompt]);
   assert.match(swept.stdout, /^edited-between-runs: /m);
+  const garbled = path.join(p.home, "runs", "zzz-garbled");
+  mkdirSync(garbled);
+  assert.match(p.launch(p.work.dir, ["correct", "--run", runId(swept.stdout), "--prompt-file", p.prompt]).stdout, /^edited-between-runs: unknown/m, "a damaged record elsewhere stopped a correction, or passed as a clean one");
+  rmSync(garbled, { recursive: true });
   const again = p.launch(p.work.dir, ["correct", "--run", runId(swept.stdout), "--prompt-file", p.prompt]);
   assert.match(again.stdout, /^edited-between-runs: /m, "a second correction washed the edit clean");
   assert.equal(p.launch(p.work.dir, ["verify", "--run", runId(again.stdout)]).status, 0);
@@ -908,7 +960,7 @@ test("the reviewer comes from no author's company, whatever run id is given (fai
     writeFileSync(path.join(dir, "older.mjs"), "x\n");
     return { dir, tip: commitAll(dir, "older") };
   };
-  const follow = ({ dir, tip }, files) => p.launch(dir, ["run", "--worktree", dir, "--start", tip, "--brief", BRIEF, "--tier", "default", "--earlier-authors", "anthropic", "--prompt-file", p.prompt], files ? writes(files) : {});
+  const follow = ({ dir, tip }, files) => p.launch(dir, ["run", "--worktree", dir, "--start", tip, "--brief", BRIEF, "--tier", "default", "--earlier-tip", tip, "--earlier-authors", "anthropic", "--prompt-file", p.prompt], files ? writes(files) : {});
   const untouched = old("untouched");
   const none = follow(untouched);
   assert.equal(p.launch(untouched.dir, ["verify", "--run", runId(none.stdout)]).status, 0);

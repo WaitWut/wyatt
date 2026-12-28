@@ -7,7 +7,7 @@
 //
 //   node invoke-agent.mjs check   --agent <name> --model <cheapest model>
 //   node invoke-agent.mjs run     --worktree <path> --start <full sha> --brief <path> --tier <tier> [--effort <e>] --prompt-file <file>
-//                                 [--earlier-authors <company>[,<company>]]
+//                                 [--earlier-tip <full sha> --earlier-authors <company>[,<company>]|none]
 //   node invoke-agent.mjs correct --run <run id> --prompt-file <file> [--effort <e>]
 //   node invoke-agent.mjs ask     --run <run id> --prompt-file <file> [--effort <e>]
 //   node invoke-agent.mjs verify  --run <run id>
@@ -38,7 +38,8 @@
 // Before a red team of a builder's work, every commit since main must be accounted for by
 // the launcher's own records (lib/lineage.mjs), and the reviewer may not come from any
 // author's company. For a build on top of commits no run made, --earlier-authors gives the
-// owner's word on which companies' models wrote them.
+// owner's word on which companies' models wrote them, up to and including --earlier-tip.
+// Every other review reads a proposal (--input) against a commit that is already on main.
 //
 // The outcome is the launcher's own judgement, from evidence it can check: the agent's
 // exit code, a completed turn in its event log, a fresh result file, and for builds
@@ -68,7 +69,7 @@ import * as codex from "./agents/codex.mjs";
 import { agentEnv } from "./lib/agent-env.mjs";
 import { COMPANIES, LEAD_COMPANY, companyOf } from "./lib/companies.mjs";
 import { ensureDir, homePath, loadMachine, machineFile, readJson, writeJson, wyattHome } from "./lib/home.mjs";
-import { BUILT, branchBase, namedCompanies, printable, rawChanges, recordedAuthors, sameWork, traceAuthors } from "./lib/lineage.mjs";
+import { BUILT, branchBase, isClean, isHandMerged, leadCommit, namedCompanies, printable, rawChanges, recordedAuthors, sameWork, traceAuthors } from "./lib/lineage.mjs";
 import { loadTrustedSettings } from "./lib/settings.mjs";
 
 const ADAPTERS = { codex, claude, antigravity };
@@ -762,41 +763,62 @@ function allRecords() {
 const projectRecords = (ctx) => allRecords().filter((record) => record.project && samePath(record.project, ctx.mainRoot));
 
 /** Who wrote everything between main and `tip`, or a refusal naming the commit nobody can account for. */
-function authorsOf(ctx, tip) {
+function authorsOf(ctx, tip, records = projectRecords(ctx)) {
   const { main } = reviewBase(ctx, tip);
-  const trace = traceAuthors(ctx.mainRoot, tip, { main, records: projectRecords(ctx), leadPaths: leadPaths(ctx) });
+  const trace = traceAuthors(ctx.mainRoot, tip, { main, records, leadPaths: leadPaths(ctx) });
   if (trace.unexplained) {
     const { commit, why } = trace.unexplained;
     throw new Refusal(
-      `Wyatt cannot tell who wrote commit ${commit}: ${why}. A builder's work is committed as its last run left it, and the lead adds nothing outside direct_to_main_paths. If the lead changed it, undo that and send the fix to the builder. If the commit is from before Wyatt, ask the owner which companies' models wrote the branch, and start a follow-on build on it with --earlier-authors.`,
+      `Wyatt cannot tell who wrote commit ${commit}: ${why}. A builder's work is committed as its last run left it, and the lead adds nothing outside direct_to_main_paths. If the lead changed it, undo that and send the fix to the builder. If it settles a conflict with main, or an older launcher's records cannot vouch for it, have the builder carry the work over in a fresh build on main. If the commit is from before Wyatt, ask the owner which companies' models wrote the branch, and start a follow-on build on it with --earlier-tip and --earlier-authors.`,
     );
   }
   return trace;
 }
 
 /**
- * The owner's word on who wrote the commits a build starts on, when no run made them.
+ * The owner's word on who wrote the commits a build starts on, when no run made them. It
+ * covers the commits up to `tip`, the last one the owner was asked about, and no later one:
+ * what the lead does after that, such as an update from main, is accounted for as usual.
  * Null when the build starts on main, or on work Wyatt can account for by itself.
  */
-function earlierAuthors(ctx, start, given) {
-  const names = [...new Set((given ?? "").split(",").map((name) => name.trim().toLowerCase()).filter(Boolean))].sort();
-  if (given !== undefined && !names.length) throw new Refusal("--earlier-authors is empty. Name every company whose model wrote the earlier commits, as the owner stated it.");
+function earlierAuthors(ctx, start, given, tip) {
+  const listed = [...new Set((given ?? []).flatMap((list) => list.split(",")).map((name) => name.trim().toLowerCase()).filter(Boolean))].sort();
+  if (given !== undefined && !listed.length) throw new Refusal("--earlier-authors is empty. Name every company whose model wrote the earlier commits, as the owner stated it, or none when no model did.");
+  if (listed.includes("none") && listed.length > 1) throw new Refusal("--earlier-authors says both none and a company. It is one or the other.");
+  if (Boolean(listed.length) !== (tip !== undefined)) throw new Refusal("--earlier-authors and --earlier-tip go together: who wrote the earlier commits, and the last commit the owner was asked about.");
+  const names = listed.filter((name) => name !== "none");
   const unknown = names.filter((name) => !COMPANIES.includes(name));
   if (unknown.length) throw new Refusal(`Wyatt does not know the company ${unknown.map((name) => printable(name)).join(", ")}. It knows: ${COMPANIES.join(", ")}. If nobody knows who wrote the earlier commits, stop and ask the owner what to do.`);
   // Settings that are still a draft have no main to compare with yet.
   if (!ctx.commit || gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", start, mainRef(ctx))) {
-    if (names.length) throw new Refusal("--earlier-authors is for a build on commits that are not on main yet. This one starts on main.");
+    if (listed.length) throw new Refusal("--earlier-authors is for a build on commits that are not on main yet. This one starts on main.");
     return null;
   }
-  if (!names.length) {
+  if (!listed.length) {
     authorsOf(ctx, start);
     return null;
   }
-  const { base } = reviewBase(ctx, start);
-  const missing = [...recordedAuthors(ctx.mainRoot, base, start, projectRecords(ctx), leadPaths(ctx))].filter(([company]) => !names.includes(company));
+  if (!SHA.test(tip) || !gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", tip, start)) throw new Refusal("--earlier-tip must be the full id of a commit this build starts on or after: the old branch's latest commit, before you updated it from main.");
+  if (gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", tip, mainRef(ctx))) throw new Refusal("--earlier-tip is already on main, so there are no earlier commits to ask about.");
+  tip = tip.toLowerCase();
+  const { main, base } = reviewBase(ctx, tip);
+  const records = projectRecords(ctx);
+  const missing = [...recordedAuthors(ctx.mainRoot, base, tip, records, leadPaths(ctx))].filter(([company]) => !names.includes(company));
   if (missing.length) throw new Refusal(`Wyatt's own records say ${missing.map(([company, commit]) => `${company} wrote ${commit}`).join(" and ")}. Name every author in --earlier-authors.`);
-  const unnamed = namedCompanies(ctx.mainRoot, base, start).filter((entry) => !names.includes(entry.company));
-  return { names, unnamed };
+  if (!names.includes(LEAD_COMPANY)) {
+    const own = leadCommit(ctx.mainRoot, tip, { main, records, leadPaths: leadPaths(ctx) });
+    if (own) throw new Refusal(`Commit ${own.commit} came after Wyatt started building on this branch, and ${own.why}. The lead made it or let it in, so the owner's word on the earlier work does not cover it. Undo it and send the fix to the builder, or name ${LEAD_COMPANY} in --earlier-authors too.`);
+  }
+  // What came after the owner's answer is accounted for like any other work.
+  authorsOf(ctx, start, [...records, { id: "this run", role: "build", earlier_tip: tip, earlier_authors: names }]);
+  const questions = [];
+  const unnamed = namedCompanies(ctx.mainRoot, base, tip).filter((entry) => !names.includes(entry.company));
+  for (const company of new Set(unnamed.map((entry) => entry.company))) {
+    const [first, ...more] = unnamed.filter((entry) => entry.company === company);
+    questions.push(`commit ${first.commit} ${printable(first.subject)}${more.length ? ` and ${more.length} more` : ""} names ${company}, which --earlier-authors does not. It may only have committed the work.`);
+  }
+  if (isHandMerged(ctx.mainRoot, tip)) questions.push(`commit ${tip} is a merge with edits made by hand, such as a settled conflict. If you made it, ${LEAD_COMPANY} is an author, or --earlier-tip should be the commit before it.`);
+  return { names, tip, questions };
 }
 
 async function cmdRun(opts) {
@@ -815,7 +837,7 @@ async function cmdRun(opts) {
   requireProof(agent, version, "build");
   const model = modelFor(ctx.settings, "build", opts.tier);
   const company = checkCompany(ctx, model, "build", { agent });
-  const earlier = earlierAuthors(ctx, entry.head, opts["earlier-authors"]);
+  const earlier = earlierAuthors(ctx, entry.head, opts["earlier-authors"], opts["earlier-tip"]);
   const prompt = readPrompt(opts["prompt-file"]);
   const release = lockWorktree(worktree);
   try {
@@ -839,13 +861,15 @@ async function cmdRun(opts) {
       model,
       company,
       earlier_authors: earlier?.names ?? null,
+      earlier_tip: earlier?.tip ?? null,
+      earlier_authors_questions: earlier?.questions ?? null,
       earlier_authors_source: earlier ? "stated by the owner, not confirmed" : null,
       effort: opts.effort || ctx.settings.builder?.default_effort || "medium",
       permissions: "workspace-write, no network",
     });
     if (earlier) {
-      say(`earlier-authors: ${earlier.names.join(", ")} (stated by the owner, not confirmed)`);
-      for (const { commit, company: named, subject } of earlier.unnamed.slice(0, 20)) say(`check-with-owner: commit ${commit} ${printable(subject)} names ${named}, which --earlier-authors does not. It may only have committed the work.`);
+      say(`earlier-authors: ${earlier.names.join(", ") || "none"}, up to ${earlier.tip} (stated by the owner, not confirmed)`);
+      for (const question of earlier.questions) say(`check-with-owner: ${question}`);
     }
     return await finalizing(record, () => session(record, agent, { cwd: worktree, prompt, adapterRole: "build" }));
   } finally {
@@ -894,7 +918,7 @@ function pick(object, keys) {
 
 /**
  * Whether the worktree holds anything outside the lead's own paths that the builder's
- * last run did not leave there. A correction measures the files when it ends, so without
+ * last run did not leave there: true, false, or null when the records cannot say. A correction measures the files when it ends, so without
  * this someone else's edits made before it would pass for the builder's.
  */
 function editedBetweenRuns(ctx, previous) {
@@ -902,9 +926,19 @@ function editedBetweenRuns(ctx, previous) {
   try {
     const now = contentOf(previous.worktree, scratch);
     const lineage = previous.build_run ?? previous.id;
-    const left = projectRecords(ctx).filter((r) => ["build", "correct"].includes(r.role) && (r.build_run ?? r.id) === lineage && r.content_tree && r.outcome !== "isolation-failed");
+    let records;
+    try {
+      records = projectRecords(ctx);
+    } catch (error) {
+      // A damaged record, perhaps another project's, must not stop a correction. Only a
+      // review needs the answer, and it takes "cannot say" for a no.
+      if (error instanceof Refusal) return null;
+      throw error;
+    }
+    const left = records.filter((r) => ["build", "correct"].includes(r.role) && (r.build_run ?? r.id) === lineage && r.content_tree && r.outcome !== "isolation-failed");
     const same = left.filter((r) => r.content_tree === now.tree || (r.changes && sameWork(r.changes, now.changes, leadPaths(ctx))));
-    return !same.some((r) => !r.edited_between_runs);
+    if (same.some(isClean)) return false;
+    return same.length && !same.some((r) => r.edited_between_runs) ? null : true;
   } finally {
     rmSync(scratch, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -924,7 +958,7 @@ async function followUpSession(opts, role) {
   const release = lockWorktree(previous.worktree);
   try {
     recheck();
-    const edited = role === "correct" && editedBetweenRuns(ctx, previous);
+    const edited = role === "correct" ? editedBetweenRuns(ctx, previous) : false;
     const record = newRecord({
       ...pick(previous, INHERITED),
       edited_between_runs: edited,
@@ -940,6 +974,7 @@ async function followUpSession(opts, role) {
       permissions: role === "correct" ? "workspace-write, no network" : "read-only, no network, fresh session",
     });
     if (edited) say("edited-between-runs: the worktree holds changes the builder's last run did not leave. If this work needs an independent review, it will be refused: undo them and send them to the builder instead.");
+    if (edited === null) say("edited-between-runs: unknown. The run records cannot say whether the worktree holds only the builder's work. If this work needs an independent review, it will be refused.");
     return await finalizing(record, () => session(record, agent, { cwd: previous.worktree, prompt, adapterRole: role }));
   } finally {
     release();
@@ -1141,7 +1176,8 @@ async function cmdReview(opts) {
   let builderRun = null;
   let range = null;
   let trace = null;
-  if (opts["builder-run"]) {
+  if (opts["builder-run"] !== undefined) {
+    if (!opts["builder-run"].trim()) throw new Refusal("--builder-run is empty. Give the run id of the build whose work is reviewed.");
     if (role !== "red-team") throw new Refusal("--builder-run is for the red team of a builder's work only.");
     if (opts.input?.length) throw new Refusal("A red team of a builder's work reads the diff the launcher makes; it takes no --input.");
     builderRun = loadRun(opts["builder-run"]);
@@ -1189,6 +1225,15 @@ async function cmdReview(opts) {
   requireProof(agent, version, "review");
   const model = modelFor(ctx.settings, role, null, authors);
   const company = checkCompany(ctx, model, role, { authors, agent });
+  // Without a builder run, nothing here knows who wrote the work. So this route takes a
+  // proposal only, read against main: a branch's work can't come in by leaving the run out.
+  if (!builderRun) {
+    if (!opts.input?.length) throw new Refusal("A review without --builder-run reads a proposal. Give it with --input. To review a builder's work, give the build's run id with --builder-run.");
+    // Settings that are still a draft have no main to compare with yet.
+    if (ctx.commit && !gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", commit, mainRef(ctx))) {
+      throw new Refusal(`${commit} is not on ${mainRef(ctx)}, so this would review unmerged work without checking who wrote it. For a builder's work, use --role red-team with --builder-run. For a proposal, name a commit that is on main and pushed.`);
+    }
+  }
   const prompt = readPrompt(opts["prompt-file"]);
   const record = newRecord({
     role,
@@ -1721,7 +1766,8 @@ async function main(argv) {
       commit: { type: "string" },
       input: { type: "string", multiple: true },
       "builder-run": { type: "string" },
-      "earlier-authors": { type: "string" },
+      "earlier-authors": { type: "string", multiple: true },
+      "earlier-tip": { type: "string" },
       agent: { type: "string" },
       model: { type: "string" },
     },

@@ -3,7 +3,7 @@
 // A passed verify run says the checks passed. It says nothing about who wrote the code.
 // So before a red team, the launcher walks the branch back to main and accounts for
 // every commit with its own run records. A commit it cannot account for stops the review.
-// Everything here only reads the repository.
+// Nothing here changes a branch, the index or a file. `git merge-tree` may add loose objects.
 
 import { GIT } from "./no-cwd-exe.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -38,7 +38,8 @@ export function branchBase(repo, mainRef, tip) {
 /** Git's raw, NUL-separated diff as `{ path: "mode blob" }`: what each changed file became. */
 export function rawChanges(raw) {
   const parts = raw.split("\0").filter(Boolean);
-  const changes = {};
+  // No prototype, so a file named `__proto__` is an entry like any other.
+  const changes = Object.create(null);
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const [, mode, , blob] = parts[i].split(" ");
     changes[parts[i + 1]] = `${mode} ${blob}`;
@@ -66,14 +67,45 @@ function buildsOf(repo, commit, parent, records, leadPaths) {
   });
 }
 
-/** Builds that began at this commit with the owner's word on who wrote everything before it. */
-const statedAt = (commit, records) => records.filter((r) => r.role === "build" && r.start_commit === commit && r.earlier_authors?.length);
+/**
+ * Whether a run's files are known to be the builder's alone. A build starts on a clean
+ * worktree, so they are. A correction starts on whatever the folder holds, so only one
+ * that checked and found nothing extra counts: older launchers did not check.
+ */
+export const isClean = (r) => r.role === "build" || r.edited_between_runs === false;
+
+/** Runs that carry the owner's word on who wrote everything up to and including this commit. */
+const statedAt = (commit, records) => records.filter((r) => r.role === "build" && r.earlier_tip === commit && Array.isArray(r.earlier_authors));
+
+/** Account for one commit: `{ parent, companies }`, or `why` it cannot be, with `unchecked` when an older launcher left the question open. */
+function explain(repo, commit, { main, records, leadPaths }) {
+  const [, ...parents] = git(repo, "rev-list", "--parents", "-n", "1", commit).trim().split(" ");
+  const parent = parents[0];
+  if (parents.length === 1) {
+    const builds = buildsOf(repo, commit, parent, records, leadPaths);
+    const clean = builds.filter(isClean);
+    if (clean.length) return { parent, companies: clean.map((r) => r.company) };
+    if (builds.some((r) => r.edited_between_runs)) return { parent, why: "someone changed the builder's files between its runs" };
+    if (builds.length) return { parent, unchecked: true, why: "it comes from a correction that never checked whether someone changed the files between the builder's runs" };
+    if (Object.keys(changesBetween(repo, parent, commit)).every((file) => matchesAny(file, leadPaths))) return { parent, companies: [] };
+    return { parent, why: "it is not what a recorded builder run left" };
+  }
+  if (parents.length === 2 && isAncestor(repo, parents[1], main)) {
+    return handMerged(repo, commit, parents) ? { parent, why: "it updates the branch from main but also holds edits of its own" } : { parent, companies: [] };
+  }
+  return { parent, why: parents.length ? "it merges work that is not on main" : "it has no parent" };
+}
+
+/** Whether a merge differs from what git makes of its two parents alone: a conflict someone settled, or an edit. */
+function handMerged(repo, commit, parents) {
+  const merged = spawnSync(GIT, ["merge-tree", "--write-tree", "--no-messages", ...parents], { cwd: repo, encoding: "utf8" });
+  return merged.status !== 0 || merged.stdout.trim() !== treeOf(repo, commit);
+}
 
 /**
  * Walk from `tip` back to main and account for each commit. `records` are this project's
  * run records. Each commit must be one of:
- *   - where a follow-on build began, when the owner said which companies wrote what came
- *     before it;
+ *   - the last of the earlier commits, when the owner said which companies wrote them;
  *   - what a recorded build or correction left, on the commit it started from, with
  *     nothing added outside `leadPaths` (briefs and decision records);
  *   - the lead's own, touching only `leadPaths`;
@@ -93,20 +125,10 @@ export function traceAuthors(repo, tip, { main, records, leadPaths = [] }) {
       stated.push(...word.map((r) => r.id));
       return done();
     }
-    const [, ...parents] = git(repo, "rev-list", "--parents", "-n", "1", commit).trim().split(" ");
-    if (parents.length === 1) {
-      const builds = buildsOf(repo, commit, parents[0], records, leadPaths);
-      const clean = builds.find((r) => !r.edited_between_runs);
-      if (clean) companies.add(clean.company);
-      else if (builds.length) return done({ commit, why: "someone changed the builder's files between its runs" });
-      else if (!Object.keys(changesBetween(repo, parents[0], commit)).every((file) => matchesAny(file, leadPaths))) return done({ commit, why: "it is not what a recorded builder run left" });
-    } else if (parents.length === 2 && isAncestor(repo, parents[1], main)) {
-      const merged = spawnSync(GIT, ["merge-tree", "--write-tree", "--no-messages", parents[0], parents[1]], { cwd: repo, encoding: "utf8" });
-      if (merged.status !== 0 || merged.stdout.trim() !== treeOf(repo, commit)) return done({ commit, why: "it updates the branch from main but also holds edits of its own" });
-    } else {
-      return done({ commit, why: parents.length ? "it merges work that is not on main" : "it has no parent" });
-    }
-    commit = parents[0];
+    const { parent, why, companies: wrote } = explain(repo, commit, { main, records, leadPaths });
+    if (why) return done({ commit, why });
+    wrote.forEach((company) => companies.add(company));
+    commit = parent;
   }
   return done();
 }
@@ -120,6 +142,30 @@ export function recordedAuthors(repo, base, tip, records, leadPaths = []) {
     if (parents.length === 1) for (const r of buildsOf(repo, commit, parents[0], records, leadPaths)) found.set(r.company, commit);
   }
   return found;
+}
+
+/**
+ * A commit up to `tip` that came after Wyatt started building on this branch and is not the
+ * builder's: the lead wrote it, or let it in. The owner's word is for work from before
+ * Wyatt, so it may not leave the lead's company out here.
+ */
+export function leadCommit(repo, tip, { main, records, leadPaths = [] }) {
+  const builds = records.filter((r) => ["build", "correct"].includes(r.role) && r.start_commit);
+  const onBranch = (r) => r.branch && isAncestor(repo, tip, `refs/heads/${r.branch}`);
+  const after = (r, parent) => isAncestor(repo, r.start_commit, parent) && (!isAncestor(repo, r.start_commit, main) || onBranch(r));
+  let commit = tip;
+  while (commit && !isAncestor(repo, commit, main) && !statedAt(commit, records).length) {
+    const { parent, why, unchecked } = explain(repo, commit, { main, records, leadPaths });
+    if (why && !unchecked && parent && builds.some((r) => after(r, parent))) return { commit, why };
+    commit = parent;
+  }
+  return null;
+}
+
+/** Whether `commit` is a merge somebody edited by hand, such as by settling a conflict. */
+export function isHandMerged(repo, commit) {
+  const [, ...parents] = git(repo, "rev-list", "--parents", "-n", "1", commit).trim().split(" ");
+  return parents.length === 2 && handMerged(repo, commit, parents);
 }
 
 const NAMES = [

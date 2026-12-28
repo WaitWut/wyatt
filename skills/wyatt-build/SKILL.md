@@ -220,7 +220,10 @@ Put the independent review from section 5 in the write-up: its run id, the commi
 covers, what was blocking and what became an issue. An update from main that merged
 without a conflict and changed none of this change's files needs a new verify run and
 the checks, not a new review. After any other change to the branch, verify it and run a
-review round again, within the two-round limit.
+review round again, within the two-round limit. If the update conflicts, do not settle it
+yourself in work that needs an independent review, because the launcher will not review your
+edits: undo it with `git merge --abort`, and have the builder carry the work over in a fresh
+build on main.
 
 **Sensitive area, single brief.** Ask one question now, in place of the start-of-run
 question and the sign-off below: show the result, name the area and what could go wrong
@@ -271,12 +274,13 @@ changes since main, including the older work. The steps above apply except as sa
 
 **First, who wrote it?** The launcher has no record of the older commits, so it needs the
 owner's word. Show the owner who the commits credit and ask which companies' models wrote
-the branch. Small fixes by the lead do not make its company an author; a real part of the
-work does. If nobody knows, stop and ask the owner what to do. Give the answer when you
-dispatch, by adding `--earlier-authors '<company>'` to the `dispatch-command` block, or
-`'<company>,<company>'` for more than one. The launcher then picks a reviewer from none of
-them, and refuses if the settings have none. If it prints `check-with-owner:`, a commit
-credits a company you did not name: settle that with the owner before going on.
+the branch. Every company that wrote any of it counts, however small its part, and a fix
+you made counts as yours. If nobody knows, stop and ask the owner what to do. Give the
+answer when you dispatch, with the `follow-on-dispatch-command` block: the companies, or
+`none` when people wrote it all, and the old branch's latest commit, which is the last one
+the answer covers. The launcher then picks a reviewer from none of them, and refuses if the
+settings have none. If it prints `check-with-owner:`, settle that with the owner before
+going on.
 
 With a Codex builder and a Claude reviewer, a branch Claude wrote and Codex then fixes has
 nobody left to review it. Tell the owner that before the build, not after.
@@ -295,8 +299,12 @@ nobody left to review it. Tell the owner that before the build, not after.
    what it checked.
 4. **Prepare the worktree** as in section 2, on a new branch with the usual prefix, but
    starting at the old branch's latest commit instead of main. Then update it from main,
-   before the build. If main conflicts with it in a way that needs a real decision, ask the
-   owner. The commit after the update is the run's start commit.
+   before the build. The commit after the update is the run's start commit; the old
+   branch's latest commit stays the one the owner's answer covers. If main conflicts with it
+   and the work needs an independent review, do not settle the conflict yourself: that makes
+   you an author. Undo the update with `git merge --abort`, and use a normal build on main
+   instead, whose brief tells the builder to carry the old branch's work over. In other
+   work, settle a purely mechanical conflict, and ask the owner about a real decision.
 5. **If a long log pushes the review over the size limit,** do this before the build: move
    the branch's new entries into dated files in the decisions folder and put the log back to
    main's version, in a commit of your own.

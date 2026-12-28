@@ -77,6 +77,7 @@ const EXPECTED_BLOCKS = [
   "verify-command",
   "second-opinion-command",
   "sensitive-red-team-command",
+  "follow-on-dispatch-command",
   "second-opinion-prompt",
   "red-team-prompt",
   "sensitive-red-team-prompt",
@@ -368,7 +369,7 @@ test("off Windows, setup only reads (fails if installing, writing or starting an
 test("a branch Wyatt didn't build is finished only when its author is known (fails if the author rule, the whole-branch read or the pointer from setup is dropped)", () => {
   const skill = read("skills/wyatt-build/SKILL.md");
   const section = skill.slice(skill.indexOf("## Finishing a branch Wyatt didn't build"), skill.indexOf("## When a rule has to bend")).replace(/\s+/g, " ");
-  for (const phrase of ["ask which companies' models wrote the branch", "If nobody knows, stop and ask the owner", "--earlier-authors", "Read the whole branch since main", "no changes is a valid result", "lists the commits that came before Wyatt", "from the bottom", "never with force"]) {
+  for (const phrase of ["ask which companies' models wrote the branch", "If nobody knows, stop and ask the owner", "however small its part", "follow-on-dispatch-command", "Read the whole branch since main", "no changes is a valid result", "lists the commits that came before Wyatt", "from the bottom", "never with force"]) {
     assert.ok(section.includes(phrase), `"Finishing a branch Wyatt didn't build" lost: ${phrase}`);
   }
   assert.match(read("skills/wyatt-start/SKILL.md"), /"Finishing a branch Wyatt didn't build" in the build skill/);
