@@ -750,3 +750,51 @@ test("an Antigravity reviewer that runs out of quota says so and keeps its proof
   assert.match(breach.stdout, /^outcome: isolation-failed$/m);
   assert.match(p.third().stderr, /no current sandbox proof/, "a review that took a tool step left the proof standing");
 });
+
+test("a follow-on build on a branch Wyatt didn't build gets the older work reviewed too, whether or not it changes anything (fails if the older work is missing from what the reviewer gets)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = setup(t, { settings: CLAUDE_REVIEW });
+  const proved = p.launch(p.project.main, ["check", "--agent", "claude", "--model", "claude-test"]);
+  assert.equal(proved.status, 0, proved.out);
+  const as = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"];
+  const commit = (dir, message) => {
+    git(dir, "add", "-A");
+    git(dir, ...as, "commit", "-qm", message);
+  };
+  const branches = ["adds", "nothing"].map((name) => {
+    const { dir } = p.tree(name);
+    writeFileSync(path.join(dir, "older.mjs"), "export const older = 1;\n");
+    commit(dir, "older work, first commit");
+    writeFileSync(path.join(dir, "older-too.mjs"), "export const olderToo = 2;\n");
+    commit(dir, "older work, second commit");
+    return { name, dir };
+  });
+  // Main moves on, and each branch is updated from it before the follow-on build.
+  writeFileSync(path.join(p.project.main, "main-only.mjs"), "export const mainOnly = 3;\n");
+  commit(p.project.main, "main moves on");
+  git(p.project.main, "push", "-q");
+
+  for (const { name, dir } of branches) {
+    git(dir, ...as, "merge", "-q", "--no-edit", "origin/main");
+    const start = git(dir, "rev-parse", "HEAD");
+    const run = p.launch(dir, ["run", "--worktree", dir, "--start", start, "--brief", BRIEF, "--tier", "default", "--prompt-file", p.prompt]);
+    assert.equal(run.status, 0, run.out);
+    if (name === "adds") writeFileSync(path.join(dir, "follow-on.mjs"), "export const followOn = 4;\n");
+    const verify = p.launch(dir, ["verify", "--run", runId(run.stdout)]);
+    assert.equal(verify.status, 0, verify.out);
+    if (name === "adds") commit(dir, "follow-on");
+    assert.equal(git(dir, "rev-parse", "HEAD") === start, name === "nothing");
+
+    const review = p.launch(p.project.main, ["review", "--role", "red-team", "--builder-run", runId(run.stdout), "--commit", `wyatt/${name}`, "--prompt-file", p.prompt]);
+    assert.equal(review.status, 0, `${name}: ${review.out}`);
+    const { agent, prompt } = p.calls().at(-1);
+    assert.equal(agent, "claude");
+    const expected = ["older", "older-too", ...(name === "adds" ? ["follow-on"] : [])];
+    assert.match(prompt, new RegExp(`manifest: ${expected.length} files changed`), `${name}: the reviewer got more or less than the branch's own change`);
+    for (const file of expected) {
+      const text = readFileSync(path.join(dir, `${file}.mjs`), "utf8").trim();
+      assert.ok(prompt.includes(`\n+${text}\n`), `${name}: ${file}.mjs is missing from the diff`);
+      assert.match(prompt, new RegExp(`file "${file}\\.mjs" at [0-9a-f]{40}, .* -----\\n${text}`), `${name}: ${file}.mjs is not there whole`);
+    }
+    assert.ok(!prompt.includes("mainOnly"), `${name}: main's own change was shown as the branch's`);
+  }
+});

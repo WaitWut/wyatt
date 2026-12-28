@@ -260,6 +260,49 @@ people see or use the change.
    plan keeps is listed with the reason; a branch merged by fast-forward or squash
    stays until you remove it by hand.
 
+## Finishing a branch Wyatt didn't build
+
+Use this for an open branch from an older workflow. A follow-on build on top of it gives
+Wyatt a run id, and verify and the independent review then cover everything the branch
+changes since main, including the older work. The steps above apply except as said here.
+
+**First, who wrote it?** The launcher records only the builder's company as the author and
+picks a reviewer from another one. It cannot see who wrote the older commits. So use this
+route only if the builder's company's model wrote the whole branch, apart from small fixes
+by the lead. Ask the owner if the commits don't settle it. If the lead's company wrote a
+real part of it, or nobody knows, stop and ask the owner what to do: the reviewer could be
+checking its own company's work.
+
+1. **One at a time, from the bottom.** Where branches are stacked, take the lowest one all
+   the way to merged before starting the next.
+2. **Read the branch before running anything from it,** installing included, because an
+   install can run its scripts with your rights. `git diff <remote>/<main_branch>...<commit>`
+   shows it without checking it out. Stop and ask the owner about any change to a read-only
+   or forbidden path or to a file that steers agents: the builder diff check will not see
+   it, because it starts at the follow-on build. Judge sensitive areas and
+   `owner_only_merge_paths` by this whole diff too.
+3. **Write the follow-on brief** and land it on main. It tells the builder to check the
+   branch against its original brief and today's decisions, and to fix only what is wrong.
+   It says that no changes is a valid result, and that the builder's report must then say
+   what it checked.
+4. **Prepare the worktree** as in section 2, on a new branch with the usual prefix, but
+   starting at the old branch's latest commit instead of main. Then update it from main,
+   before the build. If main conflicts with it in a way that needs a real decision, ask the
+   owner. The commit after the update is the run's start commit.
+5. **If a long log pushes the review over the size limit,** do this before the build: move
+   the branch's new entries into dated files in the decisions folder and put the log back to
+   main's version, in a commit of your own.
+6. **Dispatch, review and verify.** Read the whole branch since main, not only what the
+   follow-on build changed. If it changed nothing, there is nothing to commit: the branch
+   stays at the start commit, and verify runs on that.
+7. **Run the independent review** as section 5 says. If it finds something blocking, undo
+   only the follow-on build's own commit, back to the start commit. Never undo or rewrite
+   the older commits.
+8. **Land it.** To keep an open pull request, push to its branch by name, never with force:
+   `git push <remote> <branch>:<the pull request's branch>`. If that is refused, someone has
+   pushed since: stop and look. The write-up lists the commits that came before Wyatt, says
+   who wrote them and how that is known, and says that Wyatt did not build them.
+
 ## When a rule has to bend
 
 Only on the owner's word. The pull request says which rule, why, and on whose
