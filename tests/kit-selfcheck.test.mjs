@@ -379,3 +379,12 @@ test("a branch Wyatt didn't build is finished only when its author is known (fai
   }
   assert.match(read("skills/wyatt-start/SKILL.md"), /"Finishing a branch Wyatt didn't build" in the build skill/);
 });
+
+test("two reviews are a way out for mixed work, not a permission (fails if the owner's say, or the lead's limit, is dropped)", () => {
+  const rb = read("rulebook/RULEBOOK.md").replace(/\s+/g, " ");
+  for (const phrase of ["The two count only together", "the owner first says yes to exactly those commits", "Nobody's yes covers work from a run that broke its isolation", "The lead never sets aside a finding a reviewer called blocking in the files the launcher names", "the merge always needs the owner's own yes", "not a permission. The lead still changes nothing", "no branch that needed two reviews"]) assert.ok(rb.includes(phrase), `the rulebook lost: ${phrase}`);
+  const dispatch = read("templates/dispatch.md").replace(/\s+/g, " ");
+  for (const phrase of ["Never add one the owner did not agree to", "both start over", "--dry-run"]) assert.ok(dispatch.includes(phrase), `the dispatch template lost: ${phrase}`);
+  assert.match(read("skills/wyatt-build/SKILL.md"), /\*\*A branch that got two reviews\.\*\* The same: ask the owner before merging, every time/);
+  assert.match(read("templates/pr-writeup.md"), /two reviews, by/);
+});

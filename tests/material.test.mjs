@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { approvalLine, approvedLines, composeWork, identify, inspect, proveComplete, quoted, rebuild, sortEntries, workPrompt } from "../scripts/lib/material.mjs";
+import { approvalLine, approvedLines, composeWork, identify, inspect, proveComplete, quoted, rebuild, sortEntries, workPrompt, readShare } from "../scripts/lib/material.mjs";
 import { git, tempDir } from "./helpers/temp-repo.mjs";
 
 const NONE = { branch: "b", approved: new Map() };
@@ -185,4 +185,18 @@ test("an approval covers one version of one file, and never a submodule (fails i
   const all = new Map([[approvalLine("b", vendor[0]), "x"]]);
   assert.equal(sortEntries(vendor, { branch: "b", approved: all }).blocked.length, 1, "a submodule was left out");
   assert.throws(() => prompt(dir, `${head}^`, head, { approved: all }), /submodule cannot be left out/);
+});
+
+test("the log shows how much of each file was printed (fails if one file's lines stand in for another's, or a hunk of numbers hides them)", () => {
+  const patch = (...lines) => `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n${lines.join("\n")}\n`;
+  const patches = [
+    { file: "a", text: patch("+const first = 1;", "+const second = 2;", "+return shared(1);") },
+    { file: "b", text: patch("-const removed = 3;", "+return shared(1);") },
+    { file: "c", text: "Binary files a/c and b/c differ\n" },
+  ];
+  const share = (...outputs) => readShare(patches, outputs).map((entry) => entry.share);
+  assert.deepEqual(share(), [0, 0, null]);
+  assert.deepEqual(share("return shared(1);\n+++ b/x\n"), [0, 0, null], "a line both files have counted for one of them");
+  assert.deepEqual(share("+const first = 1;"), [0.5, 0, null]);
+  assert.deepEqual(share("   12  const first = 1;\nsrc/a.mjs:13:const second = 2;", "001.patch:5:-const removed = 3;"), [1, 1, null]);
 });

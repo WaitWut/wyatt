@@ -36,3 +36,10 @@ read as text. Say what each file is, that the owner agreed, and when. Then paste
 lines the launcher printed, unchanged, each on a line of its own and not in a code
 block. Delete this section otherwise. To take an approval back, name this file under
 "Replaces" in a new record.
+
+## Commits nobody can account for
+
+Only when the owner agreed that a review may go ahead although nobody can say who wrote
+some commits. Say what each commit changed, that the owner agreed, and when. Then paste the
+lines the launcher printed, unchanged, each on a line of its own and not in a code block.
+Delete this section otherwise. It is taken back the same way.

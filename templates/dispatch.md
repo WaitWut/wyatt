@@ -65,8 +65,9 @@ node '{launcher}' run --worktree '{worktree}' --start {main commit} --earlier-ti
 ```
 <!-- /wyatt:copy-only -->
 
-A `no-independent-review:` line means the branch holds a change of the lead's own. Work that
-needs an independent review stops there.
+A `needs-two-reviews:` line means that no single reviewer will do for this branch, usually
+because it holds a change of the lead's own. Work that needs an independent review stops
+there: undo that change if you can. Section 4 says what happens otherwise.
 
 Keep the run id from the `wyatt-run:` line. Corrections, questions and verify runs
 take it. Read the report at the `result:` path. The `outcome:` line is the
@@ -246,19 +247,48 @@ again if the branch changed since the last verify (such as an update from main):
 the launcher refuses unless the newest verify run of the work passed on exactly the
 branch tip's content. It checks that `{branch}` builds on the run's start commit,
 makes the diff itself from where the branch meets main to the branch tip, and
-refuses a reviewer from any author's company. It also refuses when a commit since main is
+takes no reviewer from any author's company, unless it needs two (below). It also refuses
+when a commit since main is
 not a builder run's own work, an update from main without edits, or the lead's change to
 plain `.md` notes in `direct_to_main_paths`. A reviewer that reads files finds
-that diff at `.wyatt-review/builder-diff.patch`; a reviewer with no tools gets it
-in its prompt. The lead's company is allowed when it wrote none of the work, always in a
+that diff at `.wyatt-review/builder-diff.patch`, and each file's part of it in
+`.wyatt-review/changes`; a reviewer with no tools gets it in its prompt. The lead's company is allowed when it wrote none of the work, always in a
 fresh session. The launcher uses `review.sensitive_red_team` from the settings when that is
 set and its company is not an author, otherwise `review.red_team`. Use the
 `sensitive-red-team-prompt`. For a reviewer with no tools, such as Claude on Windows, the
 launcher adds every file the branch changes, each once and whole, and checks that text
 against git before it sends it. Put the run id and both commits in the write-up.
 
-That reviewer takes up to 1,500,000 characters, instructions included. Its review has
-these outcomes besides `completed`:
+**Before the first review of a branch, run it with `--dry-run`** at the end of the same
+command. It makes every check the review makes, starts no agent, records nothing, and lists
+everything in the way at once, with the lines the owner would have to approve. Put all of
+that to the owner as one question. `dry-run-result: ready` means that only the reviewer
+itself can still fail, for example by running out of quota.
+
+**Two reviews.** When every reviewer's company wrote part of the branch, or the owner accepted
+commits nobody can account for, the same command runs `review.sensitive_red_team` and
+`review.red_team` one after the other, each on the whole change. They must come from two
+companies. It prints one `wyatt-run:` and one `outcome:` for the two together:
+
+- `one-of-two` means the second review did not finish. The one that did does not count. Run
+  the command again, and both start over.
+- The `not-only-the-builder:` lines name the commits that made it two. List them in the
+  write-up. A blocking finding in what they changed is not yours to set aside: it gets fixed,
+  or the owner decides.
+- `merge: needs the owner's own yes` means exactly that, whatever they allowed for this run.
+- Fix what the reviews find with a build on the branch as it is, and run both reviews on the
+  whole change again. That is the second round. If the branch only came to need two reviews
+  after its first round, leave out `--after-review`: the launcher says so.
+
+**Commits nobody can account for.** The refusal lists each one with the reason. First do what
+it says to avoid the question. If that cannot be done, show the owner the list, say in plain
+words what those commits changed, and ask whether they may be reviewed although nobody can
+say who wrote them. On a yes, copy the `WYATT-UNKNOWN-AUTHOR:` lines, unchanged, into a
+decision record, push it to main and fetch. Each line covers one commit on one branch. Never
+add one the owner did not agree to.
+
+A review by the reviewer with no tools takes up to 1,500,000 characters, instructions
+included. A review has these outcomes besides `completed`:
 
 - **A refusal that names files it cannot show.** A PDF, an image or another file that is
   not UTF-8 text. Show the owner the list with any `Careful with` line, and ask one
@@ -274,8 +304,10 @@ these outcomes besides `completed`:
 - **`partial`.** The reviewer read everything except the files the owner agreed to leave
   out, which the `not-shown:` lines name. It is not a full review: the write-up lists those
   files, and the merge needs the owner's yes (rulebook section 10).
-- **`incomplete-read`.** Nothing shows that all of the work reached the reviewer. It does
-  not count as a round. Run it again.
+- **`incomplete-read`.** Nothing shows that all of the work reached the reviewer: codes are
+  missing from its reply, or the log of a reviewer that reads files never shows some changed
+  file. It does not count as a round. Run it again. A `little-read:` line is not a failure,
+  but the write-up names those files.
 - **A refusal over size.** Split the work into briefs that merge one at a time, or ask the
   owner. `run`, `correct` and `verify` print `review-size:` and `review-cannot-show:` lines
   long before this, so act on those when they appear.

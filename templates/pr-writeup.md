@@ -50,7 +50,10 @@ Pending means the pull request does not merge.
 diff: pending / round `<1 or 2>`, `<verdict and what changed>`, for
 `<start sha>..<reviewed sha>`, notes in issue NN / partial: the reviewer was not shown
 `<each file>`, as the owner agreed in `<decision record>`, and the owner's yes to merging it
-that way was given on YYYY-MM-DD / not needed: no sensitive area and not
+that way was given on YYYY-MM-DD / two reviews, by `<company>` and `<company>`, because
+`<each commit that is not only the builder's, and why>`, accepted by the owner in
+`<decision record, or "not needed: every author is known">`, blocking findings the owner
+decided: `<each, or none>`, and the owner's yes to this merge was given on YYYY-MM-DD / not needed: no sensitive area and not
 on the light path.
 
 ## Still missing after this merges

@@ -117,8 +117,32 @@ const authorsIn = (r) => [r.company, ...(r.carried_authors ?? [])];
 /** Runs that carry the owner's word on who wrote everything up to and including this commit. */
 const statedAt = (commit, records) => records.filter((r) => r.role === "build" && r.earlier_tip === commit && Array.isArray(r.earlier_authors));
 
-/** Account for one commit: `{ parent, companies }`, or `why` it cannot be, with `unchecked` when an older launcher left the question open. */
-function explain(repo, commit, { main, records, leadPaths }) {
+/** Whether a run that broke its isolation left exactly this commit. Nobody can accept that work: it has to be made again. */
+function brokeIsolation(repo, commit, parent, records, leadPaths) {
+  const suspects = records.filter((r) => ["build", "correct"].includes(r.role) && r.outcome === "isolation-failed");
+  if (!suspects.length) return false;
+  const tree = treeOf(repo, commit);
+  let changes = null;
+  return suspects.some((r) => {
+    if (r.content_tree === tree) return true;
+    if (!parent || r.start_commit !== parent || !r.changes || !Object.keys(r.changes).length) return false;
+    changes ??= changesBetween(repo, parent, commit);
+    return sameWork(r.changes, changes, leadPaths, plainText(repo));
+  });
+}
+
+/**
+ * Account for one commit: `{ parent, companies }`, or `why` it cannot be, with `unchecked`
+ * when an older launcher left the question open, and `never` when not even the owner's word
+ * can let it into a review.
+ */
+function explain(repo, commit, scope) {
+  const found = explainOnce(repo, commit, scope);
+  if (!found.why || !brokeIsolation(repo, commit, found.parent, scope.records, scope.leadPaths)) return found;
+  return { parent: found.parent, never: true, why: "it is what a run left that broke out of its isolation" };
+}
+
+function explainOnce(repo, commit, { main, records, leadPaths }) {
   const [, ...parents] = git(repo, "rev-list", "--parents", "-n", "1", commit).trim().split(" ");
   const parent = parents[0];
   if (parents.length === 1) {
@@ -133,7 +157,7 @@ function explain(repo, commit, { main, records, leadPaths }) {
   if (parents.length === 2 && isAncestor(repo, parents[1], main)) {
     return handMerged(repo, commit, parents) ? { parent, why: "it updates the branch from main but also holds edits of its own" } : { parent, companies: [] };
   }
-  return { parent, why: parents.length ? "it merges work that is not on main" : "it has no parent" };
+  return { parent, never: true, why: parents.length ? "it merges work that is not on main" : "it has no parent" };
 }
 
 /** Whether a merge differs from what git makes of its two parents alone: a conflict someone settled, or an edit. */
@@ -150,28 +174,59 @@ function handMerged(repo, commit, parents) {
  *     nothing added outside `leadPaths` (briefs and decision records, as `.md` files);
  *   - the lead's own, touching only `leadPaths`;
  *   - an update from main whose result is what git produces by itself, with no edits.
- * Anything else comes back as `unexplained`, with the reason.
+ * Anything else comes back with `why`. The owner's word covers everything below it, so the
+ * walk ends there, with `earlier` set.
  */
-export function traceAuthors(repo, tip, { main, records, leadPaths = [] }) {
-  const companies = new Set();
-  const stated = [];
-  const done = (unexplained = null) => ({ companies: [...companies].sort(), stated, unexplained });
+function* walk(repo, tip, { main, records, leadPaths = [] }) {
   let commit = tip;
-  while (!isAncestor(repo, commit, main)) {
+  while (commit && !isAncestor(repo, commit, main)) {
     const word = statedAt(commit, records);
     if (word.length) {
       // More than one statement about the same commit: every company named counts.
-      for (const r of word) r.earlier_authors.forEach((company) => companies.add(company));
-      stated.push(...word.map((r) => r.id));
-      return done();
+      yield { commit, earlier: true, companies: word.flatMap((r) => r.earlier_authors), stated: word.map((r) => r.id) };
+      return;
     }
-    const { parent, why, unchecked, companies: wrote, stated: carriedIn = [] } = explain(repo, commit, { main, records, leadPaths });
-    if (why) return done({ commit, why, ...(unchecked ? { unchecked } : {}) });
+    const found = explain(repo, commit, { main, records, leadPaths });
+    yield { commit, ...found };
+    commit = found.parent;
+  }
+}
+
+/** Every author since main, or the first commit nobody can account for, as `unexplained`. */
+export function traceAuthors(repo, tip, scope) {
+  const companies = new Set();
+  const stated = [];
+  let unexplained = null;
+  for (const { commit, why, unchecked, companies: wrote, stated: carriedIn = [] } of walk(repo, tip, scope)) {
+    if (why) {
+      unexplained = { commit, why, ...(unchecked ? { unchecked } : {}) };
+      break;
+    }
     stated.push(...carriedIn);
     wrote.forEach((company) => companies.add(company));
-    commit = parent;
   }
-  return done();
+  return { companies: [...companies].sort(), stated, unexplained };
+}
+
+/**
+ * The whole branch, not only up to the first problem: every company known to have written
+ * some of it, every commit nobody can account for, and `others`, the commits that are not
+ * plainly the `builder` company's, with the files each one changed.
+ */
+export function surveyAuthors(repo, tip, { base, builder, ...scope }) {
+  const companies = new Set();
+  const stated = [];
+  const unexplained = [];
+  const others = [];
+  for (const { commit, parent, why, never, earlier, companies: wrote = [], stated: carriedIn = [] } of walk(repo, tip, scope)) {
+    stated.push(...carriedIn);
+    wrote.forEach((company) => companies.add(company));
+    if (why) unexplained.push({ commit, why, ...(never ? { never } : {}) });
+    if (!why && wrote.every((company) => company === builder)) continue;
+    const from = earlier ? base : parent;
+    others.push({ commit, earlier: Boolean(earlier), why: why ?? null, companies: [...new Set(wrote)].sort(), files: from ? Object.keys(changesBetween(repo, from, commit)) : [] });
+  }
+  return { companies: [...companies].sort(), stated, unexplained, others };
 }
 
 /** Companies Wyatt's own records already tie to commits between `base` and `tip`, each with one such commit. */

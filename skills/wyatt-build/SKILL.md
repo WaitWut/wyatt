@@ -127,9 +127,9 @@ and stop. Do not hand the owner commands to carry.
    usually an agent that has not proved its sandbox on this machine (run the check
    it names) or a worktree that is not locked or not clean. Never work around a
    refusal.
-7. A `review-size:` or `review-cannot-show:` line matters when the work needs the
-   independent review in section 5. Then tell the owner now, and split the work or settle
-   the file before going on.
+7. A `review-size:`, `review-cannot-show:` or `needs-two-reviews:` line matters when the
+   work needs the independent review in section 5. Then tell the owner now, and split the
+   work, settle the file or undo the commit before going on.
 
 ## 3. Review
 
@@ -184,13 +184,17 @@ Mark each finding **blocking** or **note**.
    the light path. Follow "Good enough, stop" in rulebook section 4:
    1. Run the `sensitive-red-team-command` and `sensitive-red-team-prompt` blocks, as
       section 4 of `templates/dispatch.md` describes. The launcher refuses unless the
-      newest verify run passed on exactly the committed content, and refuses a reviewer
-      from any author's company. A fresh session from your own company is allowed only when
-      your company wrote none of the work.
-      If it refuses because it cannot show a file, or ends `partial` or `incomplete-read`,
-      do what that section says. Never leave a file out without the owner's yes.
+      newest verify run passed on exactly the committed content. It picks a reviewer from
+      outside every author's company, or two from two companies when there is none. Run it
+      with `--dry-run` first: that lists everything in the way at once, so the owner gets
+      one question, not one after each refusal.
+      If it refuses because it cannot show a file or account for a commit, or ends
+      `partial`, `one-of-two` or `incomplete-read`, do what that section says. Never leave a
+      file out, or accept a commit, without the owner's yes.
    2. Sort every finding into blocking or note, by the rulebook's list and not by the
-      reviewer's label. Put the notes in one issue. Do not fix them.
+      reviewer's label. Put the notes in one issue. Do not fix them. On a branch that got
+      two reviews, the owner decides about a blocking finding in work that is not only the
+      builder's.
    3. Nothing blocking: the review is done. Go to step 4.
    4. Something blocking: undo the local commit but keep the files, with
       `git -C <worktree> reset <start commit>`. This is safe only because the branch
@@ -239,6 +243,9 @@ its authors.
 **A review that ended `partial`.** Ask the owner before merging, every time, even when they
 said yes for the whole run: name each file the reviewer did not see, and say what it is.
 In a sensitive area with a single brief, put this in the one question below.
+
+**A branch that got two reviews.** The same: ask the owner before merging, every time. Name
+the commits that were not only the builder's, and any blocking finding they have to decide.
 
 **Sensitive area, single brief.** Ask one question now, in place of the start-of-run
 question and the sign-off below: show the result, name the area and what could go wrong

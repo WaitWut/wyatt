@@ -196,7 +196,7 @@ test("a run that used a connected app fails, cannot be built on, and withdraws t
   assert.match(run.stdout, /^outcome: isolation-failed$/m);
   const record = JSON.parse(readFileSync(path.join(home, "runs", runId(run.stdout), "record.json"), "utf8"));
   assert.deepEqual(record.outside_calls, ["mcp_tool_call codex_apps github.fetch_file"]);
-  assert.equal(existsSync(path.join(home, "proofs", "codex.json")), false, "the proof still stands");
+  assert.equal(existsSync(path.join(home, "proofs", readdirSync(path.join(home, "proofs")).find((f) => /^codex-/.test(f)) ?? "none")), false, "the proof still stands");
   assert.match(launch(dir, ["verify", "--run", runId(run.stdout)]).stderr, /not trusted to build on/);
   assert.match(launch(dir, args).stderr, /no current sandbox proof/);
   const check = launch(project.main, ["check", "--agent", "codex", "--model", "gpt-test-small"], { FAKE_OUTSIDE: "1" });
@@ -951,6 +951,7 @@ test("a set of code changes can't pass as a proposal (fails if finished work can
     writeFileSync(file, text);
     return p.launch(p.project.main, ["review", "--role", "red-team", "--commit", "HEAD", "--prompt-file", p.prompt, "--input", file]);
   };
+  assert.match(p.launch(p.project.main, ["review", "--role", "red-team", "--commit", "HEAD", "--prompt-file", p.prompt]).stderr, /reads a proposal\. Give it with --input/);
   assert.match(review("plan.md", "# Plan\n\ndiff --git a/x b/x\n").stderr, /a set of code changes, not a proposal/);
   assert.match(review("plan.md", "\ufeff@@ -1 +1 @@\n-a\n+b\n").stderr, /not a proposal/, "a byte order mark hid a diff");
   assert.match(review("plan.md", Buffer.from("caf\xe9\n", "latin1")).stderr, /not UTF-8 text/);
@@ -1176,8 +1177,8 @@ test("a build on commits nobody recorded needs the owner's word on who wrote the
   const settled = commitAll(clash.dir, "update from main");
   const settledRun = build(clash.dir, settled, ...word(before, "openai"));
   assert.equal(settledRun.status, 0, `work that needs no independent review could not go on: ${settledRun.out}`);
-  assert.match(settledRun.stdout, new RegExp(`^no-independent-review: commit ${settled} .*edits of its own`, "m"));
-  assert.match(build(clash.dir, settled).stdout, /^no-independent-review: /m, "a second build on the same branch could not go on, or did not say");
+  assert.match(settledRun.stdout, new RegExp(`^needs-two-reviews: commit ${settled} .*edits of its own`, "m"));
+  assert.match(build(clash.dir, settled).stdout, /^needs-two-reviews: /m, "a second build on the same branch could not go on, or did not say");
   assert.match(build(clash.dir, settled, ...word(settled, "openai")).stderr, /came after Wyatt started building/, "stretching the owner's word over the settled conflict worked");
 
   const fresh = p.tree("fresh");
@@ -1191,7 +1192,7 @@ test("a build on commits nobody recorded needs the owner's word on who wrote the
   const { edited_between_runs: _, ...older } = JSON.parse(readFileSync(record, "utf8"));
   writeFileSync(record, JSON.stringify(older));
   const legacyTip = commitAll(legacy.dir);
-  assert.match(build(legacy.dir, legacyTip).stdout, /^no-independent-review: .*older launcher/m);
+  assert.match(build(legacy.dir, legacyTip).stdout, /^needs-two-reviews: .*older launcher/m);
   const onto = p.tree("onto");
   assert.match(build(onto.dir, onto.start, "--earlier-tip", legacyTip).stderr, /older launcher made that run.*--earlier-authors/);
   assert.match(build(onto.dir, onto.start, ...word(legacyTip, "openai")).stdout, /^earlier-authors: openai, /m, "an older correction had no way forward");
@@ -1207,7 +1208,7 @@ test("a build on commits nobody recorded needs the owner's word on who wrote the
   const mixed = commitAll(landed.work.dir, "slipped in");
   assert.match(build(landed.work.dir, mixed, ...word(mixed, "anthropic")).stderr, /records say openai wrote/);
   assert.match(build(landed.work.dir, mixed, ...word(mixed, "openai")).stderr, new RegExp(`Commit ${mixed} came after Wyatt started building`), "the owner's word cleared the lead's own commit");
-  assert.match(build(landed.work.dir, mixed).stdout, new RegExp(`^no-independent-review: commit ${mixed} `, "m"));
+  assert.match(build(landed.work.dir, mixed).stdout, new RegExp(`^needs-two-reviews: commit ${mixed} `, "m"));
 });
 
 test("the reviewer comes from no author's company, whatever run id is given (fails if the lead's edits, earlier authors or a correction can hide who wrote part of a branch)", { skip: !windows && "the self-check is Windows only" }, (t) => {
@@ -1221,7 +1222,7 @@ test("the reviewer comes from no author's company, whatever run id is given (fai
   writeFileSync(path.join(p.work.dir, "invoice.mjs"), "export const total = (a, b) => b + a;\n");
   const slipped = commitAll(p.work.dir, "a small fix");
   assert.equal(p.launch(p.work.dir, ["verify", "--run", p.buildId]).status, 0);
-  assert.match(p.redTeam().stderr, new RegExp(`cannot tell who wrote commit ${slipped}`));
+  assert.match(p.redTeam().stderr, new RegExp(`cannot tell who wrote 1 commit[^]*${slipped}`));
 
   // The same fix left in the folder, then swept up by a correction.
   git(p.work.dir, "reset", "-q", p.work.start);
@@ -1256,7 +1257,7 @@ test("the reviewer comes from no author's company, whatever run id is given (fai
   const corrected = p.launch(fixed.dir, ["correct", "--run", runId(fix.stdout), "--prompt-file", p.prompt], writes({ "older.mjs": "z\n" }));
   assert.equal(p.launch(fixed.dir, ["verify", "--run", runId(corrected.stdout)]).status, 0);
   commitAll(fixed.dir);
-  assert.match(red("fixed", runId(corrected.stdout)).stderr, /written by anthropic and openai/, "a correction forgot who wrote the branch");
+  assert.match(red("fixed", runId(corrected.stdout)).stdout, /^authors: anthropic, openai .*\nreviews: two, /m, "a correction forgot who wrote the branch");
 
   // The same older work, carried over to main by Codex, is still Claude's.
   const source = old("source");
@@ -1268,6 +1269,171 @@ test("the reviewer comes from no author's company, whatever run id is given (fai
     const next = p.launch(dir, ["correct", "--run", runId(run.stdout), "--prompt-file", p.prompt], writes({ "more.mjs": "z\n" }));
     assert.equal(p.launch(dir, ["verify", "--run", runId(next.stdout)]).status, 0);
     commitAll(dir);
-    assert.match(red(name, runId(next.stdout)).stderr, /written by anthropic and openai/, "carrying work over lost its author");
+    assert.match(red(name, runId(next.stdout)).stdout, /^authors: anthropic, openai .*\nreviews: two, /m, "carrying work over lost its author");
   }
+});
+
+/** The lines the launcher says to record for commits nobody can account for. */
+const unknownLines = (out) => out.split("\n").filter((line) => line.startsWith("WYATT-UNKNOWN-AUTHOR:"));
+
+/** A branch the builder and somebody unknown both wrote, verified at its tip. */
+function mixedProject(t, options = {}) {
+  const p = sensitiveProject(t, options);
+  writeFileSync(path.join(p.work.dir, "slipped.mjs"), "export const slippedInByHand = true;\n");
+  const first = commitAll(p.work.dir, "a small fix");
+  writeFileSync(path.join(p.work.dir, "second.mjs"), "export const secondByHand = true;\n");
+  const second = commitAll(p.work.dir, "another");
+  assert.equal(p.launch(p.work.dir, ["verify", "--run", p.buildId]).status, 0);
+  const accept = () => decide(p, "docs/decisions/2026-01-02-authors.md", `${unknownLines(p.redTeam().stderr).join("\n")}\n`);
+  return { ...p, first, second, accept };
+}
+
+test("work nobody can account for is reviewed only with the owner's word on those exact commits, and then by two companies (fails if one review passes, or the word stretches)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = mixedProject(t);
+  const refused = p.redTeam();
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, new RegExp(`cannot tell who wrote 2 commit[^]*${p.second} "another"[^]*${p.first} "a small fix"`), "the list stopped at the first commit");
+  const lines = unknownLines(refused.stderr);
+  assert.deepEqual(lines, [p.second, p.first].map((commit) => `WYATT-UNKNOWN-AUTHOR: branch "wyatt/sensitive" commit ${commit}`));
+  for (const wrong of [lines[0], lines.join("\n").replaceAll("wyatt/sensitive", "wyatt/other"), `\`\`\`text\n${lines.join("\n")}\n\`\`\``]) {
+    decide(p, "docs/decisions/2026-01-02-authors.md", `${wrong}\n`);
+    assert.equal(p.redTeam().status, 2, `accepted by: ${wrong}`);
+  }
+  p.accept();
+  const before = p.calls().length;
+  const review = p.redTeam();
+  assert.equal(review.status, 0, review.out);
+  assert.match(review.stdout, /^authors: openai, unknown for part of it$/m);
+  assert.equal(review.stdout.match(/^outcome: /gm).length, 1, "a half's outcome can be read as the review's");
+  assert.equal(review.stdout.match(/^wyatt-run: /gm).length, 1);
+  assert.match(review.stdout, /^merge: needs the owner's own yes/m);
+  const record = recordOf(p, review.stdout);
+  assert.deepEqual([record.outcome, record.company, record.parts.length, record.accepted_commits.length], ["completed", ["anthropic", "openai"], 2, 2]);
+  assert.deepEqual(record.mixed_files, ["second.mjs", "slipped.mjs"]);
+  const prompts = p.calls().slice(before).filter((call) => call.prompt).map((call) => call.prompt);
+  assert.equal(prompts.length, 2);
+  for (const prompt of prompts) assert.match(prompt, /MIXED AUTHORS: [^]*\n {4}"second\.mjs"\n {4}"slipped\.mjs"/);
+  for (const id of record.parts) {
+    const part = JSON.parse(readFileSync(path.join(p.home, "runs", id, "record.json"), "utf8"));
+    assert.deepEqual([part.outcome, part.part_outcome, part.part_of], ["one-of-two", "completed", record.id], "half a review reads as a whole one");
+    assert.match(p.redTeam({}, ["--after-review", id]).stderr, /ended "one-of-two"/);
+  }
+  const next = p.redTeam({}, ["--after-review", record.id]);
+  assert.equal(next.status, 0, next.out);
+  assert.equal(recordOf(p, next.stdout).round, 2);
+
+  // One company may not give both reviews.
+  const alone = mixedProject(t, { settings: { ...CLAUDE_REVIEW, review: { ...CLAUDE_REVIEW.review, red_team: { agent: "claude", model: "claude-other" } } } });
+  alone.accept();
+  assert.match(alone.redTeam().stderr, /needs two reviews, from two different companies/);
+});
+
+test("two reviews count only together (fails if one finished half, or one that skipped a file, passes)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = mixedProject(t);
+  p.accept();
+  const calls = () => p.calls().filter((call) => call.prompt).length;
+  let before = calls();
+  const firstFails = p.redTeam({ FAKE_CLAUDE_CODES: "none" });
+  assert.equal(firstFails.status, 1);
+  assert.match(firstFails.stdout, /^outcome: incomplete-read$/m);
+  assert.equal(calls() - before, 1, "a second review ran for nothing");
+  const secondFails = p.redTeam({ FAKE_TURN_FAILED: "1" });
+  assert.equal(secondFails.status, 1);
+  assert.match(secondFails.stdout, /^outcome: one-of-two$/m);
+  assert.match(secondFails.stdout, /^not-reviewed: codex's review ended "error", and claude's alone does not count/m);
+  assert.match(p.redTeam({}, ["--after-review", runId(secondFails.stdout)]).stderr, /ended "one-of-two"/);
+  for (const env of [{ FAKE_READ: "none" }, { FAKE_READ_SKIP: "002.patch" }]) {
+    const skipped = p.redTeam(env);
+    assert.match(skipped.stdout, /^outcome: one-of-two$/m, JSON.stringify(env));
+    assert.match(skipped.stdout, /incomplete-read: nothing of the change to these files .*"second\.mjs"/);
+  }
+  const breach = p.redTeam({ FAKE_OUTSIDE: "1" });
+  assert.match(breach.stdout, /^outcome: isolation-failed$/m, "a breach in the second half was called half a review");
+  assert.match(p.redTeam().stderr, /codex .*no current sandbox proof/);
+});
+
+test("a branch that comes to need two reviews gets both in full (fails if the new reviewer is told to read only the fixes)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = sensitiveProject(t);
+  const first = p.redTeam();
+  assert.equal(first.status, 0, first.out);
+  writeFileSync(path.join(p.work.dir, "slipped.mjs"), "export const slippedInByHand = true;\n");
+  commitAll(p.work.dir, "a small fix");
+  assert.match(p.launch(p.work.dir, ["verify", "--run", p.buildId]).stdout, /^needs-two-reviews: nobody can say who wrote 1 commit/m, "the lead was not told early");
+  decide(p, "docs/decisions/2026-01-02-authors.md", `${unknownLines(p.redTeam().stderr).join("\n")}\n`);
+  assert.match(p.launch(p.work.dir, ["verify", "--run", p.buildId]).stdout, /^needs-two-reviews: this branch was written by openai and somebody unknown/m);
+  assert.match(p.redTeam({}, ["--after-review", runId(first.stdout)]).stderr, /openai did not review it in round 1/);
+  assert.equal(p.redTeam().status, 0);
+});
+
+test("a dry run lists everything in the way at once, starts nothing and records nothing (fails if one obstacle hides the next)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = mixedProject(t, { work: { "plan.pdf": "%PDF-1.7\n\u0000\n", "invoice.mjs": "export const total = 1;\n" } });
+  for (const file of readdirSync(path.join(p.home, "proofs")).filter((f) => /^codex-/.test(f))) rmSync(path.join(p.home, "proofs", file));
+  const runs = () => readdirSync(path.join(p.home, "runs")).length;
+  const sessions = () => p.calls().filter((call) => call.prompt).length;
+  const snapshots = () => (existsSync(path.join(p.home, "snapshots")) ? readdirSync(path.join(p.home, "snapshots")).length : 0);
+  writeFileSync(path.join(p.work.dir, "late.mjs"), "export const late = 1;\n");
+  const late = commitAll(p.work.dir, "late");
+  const [ran, asked, kept] = [runs(), sessions(), snapshots()];
+  const args = ["review", "--role", "red-team", "--builder-run", p.buildId, "--commit", "wyatt/sensitive", "--dry-run"];
+  const dry = p.launch(p.project.main, args);
+  assert.equal(dry.status, 1, dry.out);
+  assert.match(dry.stdout, /^dry-run-result: blocked$/m);
+  assert.match(dry.stdout, /^obstacle 1 of 4: The newest verify run/m);
+  assert.match(dry.stdout, /^obstacle 2 of 4: Wyatt cannot tell who wrote 3 commit/m);
+  assert.match(dry.stdout, /^obstacle 3 of 4: .*cannot be shown that way: "plan\.pdf"/m);
+  assert.match(dry.stdout, /^obstacle 4 of 4: codex .*no current sandbox proof/m);
+  assert.match(dry.stdout, /^not-checked: the length of the instructions/m);
+  assert.doesNotMatch(dry.stdout, /^(?:wyatt-run|outcome): /m, "a dry run can be read as a review");
+  assert.deepEqual([runs(), sessions(), snapshots()], [ran, asked, kept], "a dry run left something behind");
+  // The real review refuses for the same reasons, all at once.
+  const real = p.redTeam();
+  assert.equal(real.status, 2);
+  for (const reason of [/newest verify run/, new RegExp(late), /plan\.pdf/, /codex .*no current sandbox proof/]) assert.match(real.stderr, reason);
+  assert.equal(runs(), ran, "a refused review left a record");
+
+  decide(p, "docs/decisions/2026-01-02-review.md", `${[...unknownLines(dry.stdout), ...askedFor(dry.stdout)].join("\n")}\n`);
+  assert.equal(p.launch(p.project.main, ["check", "--agent", "codex", "--model", "gpt-test-small"]).status, 0);
+  assert.equal(p.launch(p.work.dir, ["verify", "--run", p.buildId]).status, 0);
+  const ready = p.launch(p.project.main, [...args, "--prompt-file", p.prompt]);
+  assert.equal(ready.status, 0, ready.out);
+  assert.match(ready.stdout, /^dry-run-result: ready$/m);
+  assert.match(p.redTeam().stdout, /^outcome: partial$/m, "the dry run promised a review that did not go through");
+});
+
+test("nobody's word clears work from a run that broke its isolation, or a merge of unlanded work (fails if either can be accepted)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = sensitiveProject(t);
+  const broke = p.launch(p.work.dir, ["run", "--worktree", p.work.dir, "--start", git(p.work.dir, "rev-parse", "HEAD"), "--brief", BRIEF, "--tier", "default", "--prompt-file", p.prompt], { ...writes({ "leak.mjs": "export const leaked = true;\n" }), FAKE_OUTSIDE: "1" });
+  assert.match(broke.stdout, /^outcome: isolation-failed$/m);
+  assert.equal(p.launch(p.project.main, ["check", "--agent", "codex", "--model", "gpt-test-small"]).status, 0);
+  const bad = commitAll(p.work.dir, "kept anyway");
+  assert.equal(p.launch(p.work.dir, ["verify", "--run", p.buildId]).status, 0);
+  const line = (commit) => `WYATT-UNKNOWN-AUTHOR: branch "wyatt/sensitive" commit ${commit}`;
+  decide(p, "docs/decisions/2026-01-02-a.md", `${line(bad)}\n`);
+  const refused = p.redTeam();
+  assert.equal(refused.status, 2, refused.out);
+  assert.match(refused.stderr, new RegExp(`${bad} cannot be reviewed.*broke out of its isolation`));
+  assert.deepEqual(unknownLines(refused.stderr), []);
+
+  git(p.work.dir, "reset", "-q", "--hard", `${bad}^`);
+  const side = p.tree("side");
+  writeFileSync(path.join(side.dir, "side.mjs"), "x\n");
+  commitAll(side.dir, "side");
+  git(p.work.dir, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-edit", "wyatt/side");
+  const merge = git(p.work.dir, "rev-parse", "HEAD");
+  assert.equal(p.launch(p.work.dir, ["verify", "--run", p.buildId]).status, 0);
+  decide(p, "docs/decisions/2026-01-02-a.md", `${line(merge)}\n`);
+  assert.match(p.redTeam().stderr, /merges work that is not on main/);
+});
+
+test("a check belongs to one version of the launcher, and a breach withdraws them all (fails if an older session can undo a newer one's check)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = sensitiveProject(t);
+  const proofs = path.join(p.home, "proofs");
+  const names = readdirSync(proofs).filter((f) => f.endsWith(".json"));
+  assert.ok(names.every((f) => /^(?:claude|codex)-[0-9a-f]{16}\.json$/.test(f)), names.join());
+  // What an older launcher, or another version, leaves behind.
+  const others = ["claude.json", "claude-0123456789abcdef.json", "claude-two-0123456789abcdef.json"];
+  for (const file of others) writeFileSync(path.join(proofs, file), "{}");
+  assert.equal(p.redTeam().status, 0, "another version's check undid this one's");
+  assert.match(p.redTeam({ FAKE_CLAUDE_TOOL_CALL: "1" }).stdout, /^outcome: isolation-failed$/m);
+  assert.deepEqual(readdirSync(proofs).filter((f) => f.startsWith("claude")), ["claude-two-0123456789abcdef.json"]);
 });
