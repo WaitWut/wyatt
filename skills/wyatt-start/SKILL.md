@@ -315,8 +315,8 @@ session two sets of rules. Ordinary notes are not a workflow: leave them alone.
    replaced it, lists what was removed and what stayed, and holds the owner's answer to
    each clash.
 5. **List the open branches and pull requests from the old workflow.** Do not change,
-   merge or close them. Wyatt cannot yet verify or independently review a branch it did
-   not build, so ask the owner how to finish each one once setup has merged.
+   merge or close them during setup. Once it has merged, finish the ones the owner still
+   wants, as "Finishing a branch Wyatt didn't build" in the build skill says.
 6. **Give the owner a short list of what only they can change,** such as personal skills
    and Claude Project instructions: the name, where it is and what to do with it. A
    personal skill may serve other apps too, so say which part is about this one. Ask

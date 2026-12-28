@@ -364,3 +364,12 @@ test("off Windows, setup only reads (fails if installing, writing or starting an
   assert.match(install, /do not install anything, write settings or start an agent/);
   assert.match(install, /"On a computer that is not Windows", then stop/);
 });
+
+test("a branch Wyatt didn't build is finished only when its author is known (fails if the author rule, the whole-branch read or the pointer from setup is dropped)", () => {
+  const skill = read("skills/wyatt-build/SKILL.md");
+  const section = skill.slice(skill.indexOf("## Finishing a branch Wyatt didn't build"), skill.indexOf("## When a rule has to bend")).replace(/\s+/g, " ");
+  for (const phrase of ["only if the builder's company's model wrote the whole branch", "or nobody knows, stop and ask the owner", "Read the whole branch since main", "no changes is a valid result", "lists the commits that came before Wyatt", "from the bottom", "never with force"]) {
+    assert.ok(section.includes(phrase), `"Finishing a branch Wyatt didn't build" lost: ${phrase}`);
+  }
+  assert.match(read("skills/wyatt-start/SKILL.md"), /"Finishing a branch Wyatt didn't build" in the build skill/);
+});
