@@ -483,6 +483,8 @@ test("a no-tools Claude red-teams verified work from the pull request's diff and
   assert.match(draft("wyatt/sensitive").stderr, /is not on refs\/remotes\/origin\/main/, "setup mode let unmerged work through");
   const allowed = draft("HEAD");
   assert.equal(allowed.status, 0, allowed.out);
+  git(p.project.main, "update-ref", "-d", "refs/remotes/origin/main");
+  assert.match(draft("wyatt/sensitive").stderr, /is not on refs/, "a missing main let unmerged work through");
 });
 
 test("the builder can fix what a red team found and a second round reads the result (fails if the lead has to write the fix)", { skip: !windows && "the self-check is Windows only" }, (t) => {
@@ -887,6 +889,11 @@ test("every commit since main is accounted for (fails if foreign work, a merge w
   const edited = { ...build, role: "correct", branch: "wyatt/gone", edited_between_runs: true };
   const built = git(dir, "rev-parse", `${merge}^1^1`);
   assert.equal(leadCommit(dir, built, { main: git(p.main, "rev-parse", "origin/main"), records: [edited], leadPaths: lead })?.commit, built, "an edited correction was forgotten once its branch was gone");
+  // A lower branch finished first says nothing about the pre-Wyatt branch stacked on it.
+  const lower = git(dir, "rev-parse", `${merge}^1`);
+  assert.equal(lead1([{ id: "low", role: "build", outcome: "completed", company: "openai", branch: "wyatt/lower", start_commit: lower, earlier_tip: lower, earlier_authors: ["openai"] }]), null, "a stacked branch's older work was called the lead's");
+  const atBuild = traceAuthors(dir, built, { main: git(p.main, "rev-parse", "origin/main"), records: [{ ...build, carried_authors: ["anthropic"], carried_authors_stated: true }], leadPaths: lead });
+  assert.deepEqual(atBuild, { companies: ["anthropic", "openai"], stated: ["b1"], unexplained: null }, "carried authors lost that the owner only stated them");
   assert.ok(isHandMerged(dir, merge) && !isHandMerged(dir, built));
   assert.ok(lead1([edited]), "an edited correction was forgotten once its branch was gone");
   assert.deepEqual([...recordedAuthors(dir, start, "HEAD", [build], lead).keys()], ["openai"], "a known author was forgotten");
@@ -940,6 +947,25 @@ test("a build on commits nobody recorded needs the owner's word on who wrote the
 
   const fresh = p.tree("fresh");
   assert.match(build(fresh.dir, fresh.start, ...word(fresh.start, "openai")).stderr, /already on main/);
+
+  // A correction by an older launcher: the owner's answer is the way forward.
+  const legacy = p.tree("legacy");
+  const first = build(legacy.dir, legacy.start);
+  const corrected = p.launch(legacy.dir, ["correct", "--run", runId(first.stdout), "--prompt-file", p.prompt], writes({ "legacy.mjs": "x\n" }));
+  const record = path.join(p.home, "runs", runId(corrected.stdout), "record.json");
+  const { edited_between_runs: _, ...older } = JSON.parse(readFileSync(record, "utf8"));
+  writeFileSync(record, JSON.stringify(older));
+  const legacyTip = commitAll(legacy.dir);
+  assert.match(build(legacy.dir, legacyTip).stdout, /^no-independent-review: .*older launcher/m);
+  const onto = p.tree("onto");
+  assert.match(build(onto.dir, onto.start, "--earlier-tip", legacyTip).stderr, /older launcher made that run.*--earlier-authors/);
+  assert.match(build(onto.dir, onto.start, ...word(legacyTip, "openai")).stdout, /^earlier-authors: openai, /m, "an older correction had no way forward");
+
+  // Another project's damaged record can't stop an ordinary build on main.
+  mkdirSync(path.join(p.home, "runs", "zzz-garbled"));
+  const plain = p.tree("plain");
+  assert.equal(build(plain.dir, plain.start).status, 0);
+  rmSync(path.join(p.home, "runs", "zzz-garbled"), { recursive: true });
 
   const landed = landWork(p, "own");
   writeFileSync(path.join(landed.work.dir, "extra.mjs"), "x\n");

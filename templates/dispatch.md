@@ -55,7 +55,8 @@ node '{launcher}' run --worktree '{worktree}' --start {start commit} --earlier-t
 For a build on main whose brief carries work over from a branch that could not be updated,
 use this one, so the work's authors stay its authors. `{old tip}` is that branch's latest
 commit. When Wyatt built that branch, leave out `--earlier-authors '{companies}'` and the
-launcher reads the authors from its own records.
+launcher reads the authors from its own records. If it refuses because an older launcher
+made a correction there, ask the owner who wrote the branch and give the answer after all.
 
 <!-- wyatt:copy-only carry-over-dispatch-command -->
 ```powershell

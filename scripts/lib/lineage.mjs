@@ -87,7 +87,7 @@ function explain(repo, commit, { main, records, leadPaths }) {
   if (parents.length === 1) {
     const builds = buildsOf(repo, commit, parent, records, leadPaths);
     const clean = builds.filter(isClean);
-    if (clean.length) return { parent, built: true, companies: clean.flatMap(authorsIn) };
+    if (clean.length) return { parent, built: true, companies: clean.flatMap(authorsIn), stated: clean.filter((r) => r.carried_authors_stated).map((r) => r.id) };
     if (builds.some((r) => r.edited_between_runs)) return { parent, built: true, edited: true, why: "someone changed the builder's files between its runs" };
     if (builds.length) return { parent, built: true, unchecked: true, why: "it comes from a correction that never checked whether someone changed the files between the builder's runs" };
     if (Object.keys(changesBetween(repo, parent, commit)).every((file) => matchesAny(file, leadPaths))) return { parent, companies: [] };
@@ -128,8 +128,9 @@ export function traceAuthors(repo, tip, { main, records, leadPaths = [] }) {
       stated.push(...word.map((r) => r.id));
       return done();
     }
-    const { parent, why, companies: wrote } = explain(repo, commit, { main, records, leadPaths });
-    if (why) return done({ commit, why });
+    const { parent, why, unchecked, companies: wrote, stated: carriedIn = [] } = explain(repo, commit, { main, records, leadPaths });
+    if (why) return done({ commit, why, ...(unchecked ? { unchecked } : {}) });
+    stated.push(...carriedIn);
     wrote.forEach((company) => companies.add(company));
     commit = parent;
   }
@@ -155,8 +156,9 @@ export function recordedAuthors(repo, base, tip, records, leadPaths = []) {
 export function leadCommit(repo, tip, { main, records, leadPaths = [] }) {
   const builds = records.filter((r) => ["build", "correct"].includes(r.role) && r.start_commit);
   const onBranch = (r) => r.branch && isAncestor(repo, tip, `refs/heads/${r.branch}`);
-  const after = (r, parent) =>
-    (isAncestor(repo, r.start_commit, parent) && (!isAncestor(repo, r.start_commit, main) || onBranch(r))) || (Boolean(r.earlier_tip) && isAncestor(repo, r.earlier_tip, parent));
+  // Being built on top of a run's start is not enough: a branch stacked on that one is too.
+  const after = (r, commit, parent) =>
+    (isAncestor(repo, r.start_commit, parent) && onBranch(r)) || (Boolean(r.earlier_tip) && isAncestor(repo, r.earlier_tip, parent) && isAncestor(repo, commit, r.start_commit));
   let unexplained = null;
   let commit = tip;
   while (commit && !isAncestor(repo, commit, main) && !statedAt(commit, records).length) {
@@ -164,7 +166,7 @@ export function leadCommit(repo, tip, { main, records, leadPaths = [] }) {
     // What the builder left names its own branch, whatever the branch is called now.
     if (built && unexplained) return unexplained;
     if (why && !unchecked) {
-      if (edited || (parent && builds.some((r) => after(r, parent)))) return { commit, why };
+      if (edited || (parent && builds.some((r) => after(r, commit, parent)))) return { commit, why };
       unexplained ??= { commit, why };
     }
     commit = parent;
