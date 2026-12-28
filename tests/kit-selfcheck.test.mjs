@@ -77,6 +77,7 @@ const EXPECTED_BLOCKS = [
   "verify-command",
   "second-opinion-command",
   "sensitive-red-team-command",
+  "follow-up-review-command",
   "follow-on-dispatch-command",
   "carry-over-dispatch-command",
   "second-opinion-prompt",
@@ -270,6 +271,9 @@ test("every agent command block goes through the launcher (fails if a block call
       for (const flag of required[verb]) assert.ok(line.includes(`${flag} `), `${verb} is missing ${flag}: ${line}`);
     }
   }
+  const command = (name) => copyOnlyBlocks().find((b) => b.name === name).body;
+  assert.match(command("follow-up-review-command"), /--role red-team --builder-run \S.* --after-review \S/, "the second round is not tied to the first");
+  assert.match(command("sensitive-red-team-command"), /--role red-team --builder-run \S/);
   assert.doesNotMatch(dispatch, /\bcodex(\.cmd)? exec\b|\{launcher\} exec/, "a block calls Codex directly");
 });
 

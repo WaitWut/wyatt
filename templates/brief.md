@@ -16,6 +16,13 @@ one run.
 **Written:** YYYY-MM-DD, against main at `<commit>`. **For:** issue NN.
 **Depends on:** brief NNN (merged) / nothing. **Blocked by:** nothing.
 
+## Independent review
+
+- **Sensitive area:** none / its name in the settings.
+- **Files a reviewer can't read as text:** none / each path. PDFs, images, fonts,
+  archives and anything else that is not plain text, whether this brief adds, changes or
+  deletes it.
+
 ## Scope
 
 What this brief does, in a few sentences. What it must not start.

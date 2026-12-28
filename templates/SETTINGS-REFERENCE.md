@@ -66,7 +66,7 @@ adapters:
 |---|---|
 | `codex` | Every role. It runs inside Codex's own sandbox, which the launcher proves on this computer first. |
 | `antigravity` | Only the third opinion on a big proposal. It runs Google's Antigravity command line tool (`agy`) with no tools: a reviewer agent that lists none and drops agy's built-in ones, session settings that deny every command, file, tool server, browser and web use, and an empty private folder. The proposal goes into the prompt as text. The launcher fails any run whose own report shows a tool step, another agent or model, or any event it does not expect, and refuses to start while the owner's own agy setup has hooks, tool servers, plugins or global agents. agy keeps each conversation in its own folder; there is no switch to stop that. Its free models (`agy models` lists them) have a weekly quota; when it runs out the run ends `quota-exhausted`. |
-| `claude` | Only the red team of a builder's sensitive work. Claude Code's sandbox does not run on Windows, so this adapter runs it with no tools at all: no files, no commands, no tool servers, none of the owner's settings, memory or `CLAUDE.md`. The launcher hands it the diff and the whole of each file it touches as text, and fails any run whose own report shows a tool, a tool server, loaded memory, a hook, another model, or any event it does not expect. |
+| `claude` | Only the red team of a builder's sensitive work. Claude Code's sandbox does not run on Windows, so this adapter runs it with no tools at all: no files, no commands, no tool servers, none of the owner's settings, memory or `CLAUDE.md`. The launcher hands it every file the branch changes as text, and fails any run whose own report shows a tool, a tool server, loaded memory, a hook, another model, or any event it does not expect. |
 
 Where each agent is installed is not here: that differs between computers, so it
 lives in the machine file (below).
@@ -106,12 +106,21 @@ the lead's own. Without it, or when its company wrote part of the work, the laun
 The launcher red-teams only work that was verified and committed: some commit on the
 branch must hold exactly what a passed verify run measured. It reviews what the pull
 request would change, from where the branch meets `<remote>/<main_branch>`, so a
-merge of main into the branch cannot hide anything. For the `claude` reviewer, that
-diff and the whole of each file it touches go into the prompt, between markers with
-a fresh random tag. Work it cannot show whole is refused, never cut short: more
-than 300,000 characters with the instructions, a file that is binary or not UTF-8,
-or a submodule. Split the work, use a reviewer that reads files, or the owner
-waives that red team.
+merge of main into the branch cannot hide anything. For the `claude` reviewer, every
+changed file goes into the prompt once and whole, between markers with a fresh random
+tag, and the launcher rebuilds each file from that text to check nothing is missing.
+It sees only the files the branch changes, not unchanged code that uses them.
+
+That reviewer takes up to 1,500,000 characters with the instructions, so its model must
+have a window of a million tokens. A review of that size takes about 600,000 tokens of
+your plan or bill. The text holds random codes that the reviewer has to repeat. They show
+that all of it arrived, not that the reviewer thought hard about all of it.
+
+Work over the limit is refused, never cut short. So is a file it cannot be shown as text,
+such as a PDF or an image, until you approve leaving out that exact version of that file,
+in a decision record on main. The review then ends `partial`, and merging it is your call
+every time. The launcher reads the record but cannot tell who wrote it, so the lead asks
+you first and the record says so. A submodule cannot be left out.
 
 ## data_sharing
 

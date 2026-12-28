@@ -6,6 +6,7 @@
 // Nothing here changes a branch, the index or a file. `git merge-tree` may add loose objects.
 
 import { GIT } from "./no-cwd-exe.mjs";
+import { isUtf8 } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
 import { matchesAny } from "./settings.mjs";
 
@@ -23,35 +24,71 @@ export function printable(text, limit = 160) {
 }
 
 /** Main's commit and the one place the branch leaves it. Throws when there is no single such place. */
-export function branchBase(repo, mainRef, tip) {
+export function branchBase(repo, mainRef, tip, called = mainRef) {
   let main;
   try {
     main = git(repo, "rev-parse", "--verify", "--quiet", `${mainRef}^{commit}`).trim();
   } catch {
-    throw new Error(`${mainRef} does not exist here, so nothing says what this branch changes. Fetch it first.`);
+    throw new Error(`${called} does not exist here, so nothing says what this branch changes. Fetch it first.`);
   }
   const bases = (spawnSync(GIT, ["merge-base", "--all", main, tip], { cwd: repo, encoding: "utf8" }).stdout ?? "").split("\n").filter(Boolean);
-  if (bases.length !== 1) throw new Error(`${tip} has ${bases.length || "no"} common starting points with ${mainRef}, not one, so what it changes is not clear. Bring it up to date with main first.`);
+  if (bases.length !== 1) throw new Error(`${tip} has ${bases.length || "no"} common starting points with ${called}, not one, so what it changes is not clear. Bring it up to date with main first.`);
   return { main, base: bases[0] };
 }
 
-/** Git's raw, NUL-separated diff as `{ path: "mode blob" }`: what each changed file became. */
+/** Git's raw, NUL-separated diff as `{ path: "mode blob old-mode old-blob" }`: what each changed file became, and was. */
 export function rawChanges(raw) {
   const parts = raw.split("\0").filter(Boolean);
   // No prototype, so a file named `__proto__` is an entry like any other.
   const changes = Object.create(null);
   for (let i = 0; i + 1 < parts.length; i += 2) {
-    const [, mode, , blob] = parts[i].split(" ");
-    changes[parts[i + 1]] = `${mode} ${blob}`;
+    const [oldMode, mode, oldBlob, blob] = parts[i].replace(/^:/, "").split(" ");
+    changes[parts[i + 1]] = `${mode} ${blob} ${oldMode} ${oldBlob}`;
   }
   return changes;
 }
 
 const changesBetween = (repo, from, to) => rawChanges(git(repo, "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", from, to));
 
-/** Whether two sets of changes are the same once the lead's own paths are left out. */
-export function sameWork(a, b, leadPaths) {
-  const key = (changes) => JSON.stringify(Object.entries(changes).filter(([file]) => !matchesAny(file, leadPaths)).sort(([x], [y]) => (x < y ? -1 : 1)));
+// Files that tell an agent how to behave. A lead that edits one has changed the work.
+const STEERS = /(?:^|\/)(?:\.[^/]*(?:\/|$)|(?:agents|claude|gemini|skill|copilot-instructions)(?:\.[^/]*)?\.md$)/i;
+
+/**
+ * Whether a file is one the lead may put on a branch without becoming an author of the
+ * work: a plain written document in the lead's own paths. A script, a link or an agent's
+ * instructions kept in the same folder is work like any other.
+ */
+export function isLeadNote(file, change, leadPaths) {
+  // Both what it is and what it was: removing a script is not a note either. Records made by
+  // an older launcher lack the old mode; the commit they are compared with has it.
+  const [mode, , oldMode = "000000"] = change.split(" ");
+  return matchesAny(file, leadPaths) && file.endsWith(".md") && !STEERS.test(file) && [mode, oldMode].every((m) => m === "100644" || m === "000000");
+}
+
+/**
+ * A test for whether both versions in a change are readable text. A version git does not
+ * hold here is one only a run's record knows, and the commit it is compared with speaks for
+ * itself.
+ */
+export function plainText(repo, env) {
+  const known = new Map();
+  const readable = (id) => {
+    if (!id || /^0+$/.test(id)) return true;
+    if (!known.has(id)) {
+      const { status, stdout, error } = spawnSync(GIT, ["cat-file", "blob", id], { cwd: repo, env, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+      known.set(id, error ? false : status !== 0 || (!stdout.includes(0) && isUtf8(stdout)));
+    }
+    return known.get(id);
+  };
+  return (change) => {
+    const [, blob, , oldBlob] = change.split(" ");
+    return readable(blob) && readable(oldBlob);
+  };
+}
+
+/** Whether two sets of changes are the same once the lead's own notes are left out. */
+export function sameWork(a, b, leadPaths, isText = () => true) {
+  const key = (changes) => JSON.stringify(Object.entries(changes).filter(([file, change]) => !(isLeadNote(file, change, leadPaths) && isText(change))).map(([file, change]) => [file, change.split(" ").slice(0, 2)]).sort(([x], [y]) => (x < y ? -1 : 1)));
   return key(a) === key(b);
 }
 
@@ -63,7 +100,7 @@ function buildsOf(repo, commit, parent, records, leadPaths) {
     if (!["build", "correct"].includes(r.role) || !BUILT.includes(r.outcome) || !r.company || r.start_commit !== parent) return false;
     if (r.content_tree === tree) return true;
     changes ??= changesBetween(repo, parent, commit);
-    return Boolean(r.changes) && sameWork(r.changes, changes, leadPaths);
+    return Boolean(r.changes) && sameWork(r.changes, changes, leadPaths, plainText(repo));
   });
 }
 
@@ -90,7 +127,7 @@ function explain(repo, commit, { main, records, leadPaths }) {
     if (clean.length) return { parent, built: true, companies: clean.flatMap(authorsIn), stated: clean.filter((r) => r.carried_authors_stated).map((r) => r.id) };
     if (builds.some((r) => r.edited_between_runs)) return { parent, built: true, edited: true, why: "someone changed the builder's files between its runs" };
     if (builds.length) return { parent, built: true, unchecked: true, why: "it comes from a correction that never checked whether someone changed the files between the builder's runs" };
-    if (Object.keys(changesBetween(repo, parent, commit)).every((file) => matchesAny(file, leadPaths))) return { parent, companies: [] };
+    if (Object.entries(changesBetween(repo, parent, commit)).every(([file, change]) => isLeadNote(file, change, leadPaths) && plainText(repo)(change))) return { parent, companies: [] };
     return { parent, why: "it is not what a recorded builder run left" };
   }
   if (parents.length === 2 && isAncestor(repo, parents[1], main)) {
@@ -110,7 +147,7 @@ function handMerged(repo, commit, parents) {
  * run records. Each commit must be one of:
  *   - the last of the earlier commits, when the owner said which companies wrote them;
  *   - what a recorded build or correction left, on the commit it started from, with
- *     nothing added outside `leadPaths` (briefs and decision records);
+ *     nothing added outside `leadPaths` (briefs and decision records, as `.md` files);
  *   - the lead's own, touching only `leadPaths`;
  *   - an update from main whose result is what git produces by itself, with no edits.
  * Anything else comes back as `unexplained`, with the reason.

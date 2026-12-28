@@ -48,7 +48,9 @@ Pending means the pull request does not merge.
 <the `merge_deploys` sentence from settings>. Sensitive area touched: none / `<name>`
 (owner's yes for this run: given on YYYY-MM-DD / not given). Independent review of the
 diff: pending / round `<1 or 2>`, `<verdict and what changed>`, for
-`<start sha>..<reviewed sha>`, notes in issue NN / not needed: no sensitive area and not
+`<start sha>..<reviewed sha>`, notes in issue NN / partial: the reviewer was not shown
+`<each file>`, as the owner agreed in `<decision record>`, and the owner's yes to merging it
+that way was given on YYYY-MM-DD / not needed: no sensitive area and not
 on the light path.
 
 ## Still missing after this merges
