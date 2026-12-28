@@ -244,7 +244,8 @@ export function approvedLines(repo, commit, folder, mark = MARK) {
   const approving = recordLines(repo, commit, folder, mark);
   if (!approving.length) return found;
   const replaced = new Set();
-  const read = (where) => runGit(repo, ["cat-file", "blob", `${commit}:${where}`]).toString("utf8").replace(/\r\n/g, "\n");
+  // What a page doesn't show, or shows as a quotation, approves nothing. Line breaks stay.
+  const read = (where) => runGit(repo, ["cat-file", "blob", `${commit}:${where}`]).toString("utf8").replace(/\r\n/g, "\n").replace(/<!--[^]*?(?:-->|$)|<(pre|blockquote)\b[^]*?(?:<\/\1>|$)/gi, (hidden) => hidden.replace(/[^\n]+/g, " "));
   for (const where of new Set(recordLines(repo, commit, folder, "**Replaces:**").map(([file]) => file))) {
     // The field as the template has it: at the start of a line, up to the next field or a blank line.
     for (const [, field] of read(where).matchAll(/^\*\*Replaces:\*\*((?:(?!\n[ \t]*\n|\n\*\*)[^])*)/gm)) {
@@ -336,9 +337,9 @@ function sectionsOf(repo, entry, env) {
 }
 
 /** Put the codes into the text: at a line's end where one is near, inside a long line where not. */
-function addCodes(text, tag, { from, to }) {
+function addCodes(text, tag, { from, to, every = CODE_EVERY }) {
   const spots = [from];
-  for (let at = from + CODE_EVERY; at < to - CODE_EVERY / 4; at += CODE_EVERY) {
+  for (let at = from + every; at < to - every / 4; at += every) {
     const newline = text.indexOf("\n", at);
     if (newline !== -1 && newline - at < 2000 && newline + 1 < to) spots.push(newline + 1);
     // Never between the two halves of one character.
@@ -536,42 +537,28 @@ export function mixedNotes(files) {
 
 // ---------------------------------------------------------------- a reviewer that reads files
 
-/** The lines of a patch that can only have come from this file, as a reader's output would show them. */
-function ownLines(patch) {
-  const found = new Set();
-  let inside = false;
-  for (const line of patch.split("\n")) {
-    if (line.startsWith("@@ ")) inside = true;
-    else if (inside && /^[+-]/.test(line)) {
-      const text = line.slice(1).trim();
-      // Plain ASCII only: a Windows shell can garble the rest on its way to the log.
-      if (text.length >= 8 && /^[\x20-\x7e\t]+$/.test(text)) found.add(text);
-    }
-  }
-  return found;
+// How far apart the marks are in one file's patch, and how much of one command's output is
+// counted from each end: a session shows its model the two ends of a long output, not all of it.
+const MARK_EVERY = 4_000;
+const SEEN_OF_OUTPUT = 16_000;
+
+/** One file's patch with marks spread through it, so a session's log can show how much of it was printed. */
+export function markPatch(patch, tag) {
+  // Bytes that are not UTF-8 are carried as they are. Elsewhere no character is cut in two.
+  const text = asText(patch);
+  const plain = text ?? patch.toString("latin1");
+  const { text: marked, codes } = addCodes(plain, tag, { from: 0, to: plain.length, every: MARK_EVERY });
+  return { bytes: Buffer.from(marked, text === null ? "latin1" : "utf8"), codes };
 }
 
 /**
- * How much of each file's change a session's own log shows it printing, from 0 to 1, or
- * null for a file with nothing to go by, such as an image. It says what was put in front of the
- * reviewer, not what the reviewer made of it.
+ * How much of each file's patch a session's log shows it printing, from 0 to 1, by the marks
+ * in it. Each belongs to one place in one patch, so no other file's text can stand in for
+ * it. It says what was put in front of the reviewer, not what the reviewer made of it.
  */
 export function readShare(patches, outputs) {
-  const own = patches.map(({ text }) => ownLines(text));
-  const count = new Map();
-  for (const lines of own) for (const line of lines) count.set(line, (count.get(line) ?? 0) + 1);
-  const printed = new Set();
-  for (const line of outputs.join("\n").split("\n")) {
-    // As printed, and without what tools put in front: a file name, a line number, a diff mark.
-    for (const text of [line, line.replace(/^\s*\d+\s*[:|]?/, ""), line.replace(/^[^\s:]*(?::[^\s:]*)?[:-]\d+[:-]/, "")]) {
-      printed.add(text.trim());
-      printed.add(text.trim().replace(/^[+-]/, "").trim());
-    }
-  }
-  return patches.map(({ file }, i) => {
-    const lines = [...own[i]].filter((line) => count.get(line) === 1);
-    return { file, share: lines.length ? lines.filter((line) => printed.has(line)).length / lines.length : null };
-  });
+  const seen = outputs.map((text) => (text.length <= 2 * SEEN_OF_OUTPUT ? text : `${text.slice(0, SEEN_OF_OUTPUT)}\n${text.slice(-SEEN_OF_OUTPUT)}`)).join("\n");
+  return patches.map(({ file, codes }) => ({ file, share: codes.filter((code) => seen.includes(code)).length / codes.length }));
 }
 
 /**

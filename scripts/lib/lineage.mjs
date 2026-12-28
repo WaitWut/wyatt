@@ -3,11 +3,14 @@
 // A passed verify run says the checks passed. It says nothing about who wrote the code.
 // So before a red team, the launcher walks the branch back to main and accounts for
 // every commit with its own run records. A commit it cannot account for stops the review.
-// Nothing here changes a branch, the index or a file. `git merge-tree` may add loose objects.
+// Nothing here changes the repository: what `git merge-tree` writes goes to a private folder.
 
 import { GIT } from "./no-cwd-exe.mjs";
 import { isUtf8 } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { matchesAny } from "./settings.mjs";
 import { compareWording, notCopyFile } from "./wording.mjs";
 
@@ -118,19 +121,32 @@ const authorsIn = (r) => [r.company, ...(r.carried_authors ?? [])];
 /** Runs that carry the owner's word on who wrote everything up to and including this commit. */
 const statedAt = (commit, records) => records.filter((r) => r.role === "build" && r.earlier_tip === commit && Array.isArray(r.earlier_authors));
 
-/** Whether a run that broke its isolation left exactly this commit. Nobody can accept that work: it has to be made again. */
-function brokeIsolation(repo, commit, parent, records, leadPaths) {
-  const suspects = records.filter((r) => ["build", "correct"].includes(r.role) && r.outcome === "isolation-failed");
-  if (!suspects.length) return false;
-  const tree = treeOf(repo, commit);
-  let changes = null;
-  return suspects.some((r) => {
-    if (r.content_tree === tree) return true;
-    if (!parent || r.start_commit !== parent || !r.changes || !Object.keys(r.changes).length) return false;
-    changes ??= changesBetween(repo, parent, commit);
-    return sameWork(r.changes, changes, leadPaths, plainText(repo));
-  });
+/**
+ * What runs that broke their isolation left behind: whole trees, and each file's version.
+ * A version that a clean run also left at the same path is not theirs alone.
+ */
+function brokenWork(records) {
+  const wrote = (r) => Object.entries(r.changes ?? {}).map(([file, change]) => [file, change.split(" ")[1]]).filter(([, blob]) => blob && !/^0+$/.test(blob)).map(([file, blob]) => `${blob} ${file}`);
+  const builds = records.filter((r) => ["build", "correct"].includes(r.role));
+  const broken = builds.filter((r) => r.outcome === "isolation-failed");
+  const files = new Set(broken.flatMap(wrote));
+  if (files.size) for (const r of builds) if (BUILT.includes(r.outcome) && isClean(r)) wrote(r).forEach((key) => files.delete(key));
+  return { trees: new Set(broken.map((r) => r.content_tree).filter(Boolean)), files };
 }
+
+/**
+ * Whether a commit holds anything such a run left, all of it or one file. Nobody can
+ * accept that work: it has to be made again.
+ */
+function brokeIsolation(repo, commit, parent, records) {
+  const { trees, files } = brokenWork(records);
+  if (!trees.size && !files.size) return false;
+  const tree = treeOf(repo, commit);
+  if (trees.has(tree) && !(parent && treeOf(repo, parent) === tree)) return true;
+  return Boolean(parent) && Object.entries(changesBetween(repo, parent, commit)).some(([file, change]) => files.has(`${change.split(" ")[1]} ${file}`));
+}
+
+const BROKEN = "it holds work from a run that broke out of its isolation";
 
 /**
  * Account for one commit: `{ parent, companies }`, or `why` it cannot be, with `unchecked`
@@ -139,8 +155,8 @@ function brokeIsolation(repo, commit, parent, records, leadPaths) {
  */
 function explain(repo, commit, scope) {
   const found = explainOnce(repo, commit, scope);
-  if (!found.why || !brokeIsolation(repo, commit, found.parent, scope.records, scope.leadPaths)) return found;
-  return { parent: found.parent, never: true, why: "it is what a run left that broke out of its isolation" };
+  if (!found.why || !brokeIsolation(repo, commit, found.parent, scope.records)) return found;
+  return { parent: found.parent, never: true, why: BROKEN };
 }
 
 /**
@@ -193,8 +209,15 @@ function explainOnce(repo, commit, { main, records, leadPaths, copyPaths, ownerP
 
 /** Whether a merge differs from what git makes of its two parents alone: a conflict someone settled, or an edit. */
 function handMerged(repo, commit, parents) {
-  const merged = spawnSync(GIT, ["merge-tree", "--write-tree", "--no-messages", ...parents], { cwd: repo, encoding: "utf8" });
-  return merged.status !== 0 || merged.stdout.trim() !== treeOf(repo, commit);
+  const objects = mkdtempSync(path.join(tmpdir(), "wyatt-merge-"));
+  try {
+    const real = path.resolve(repo, git(repo, "rev-parse", "--git-path", "objects").trim());
+    const env = { ...process.env, GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: [real, process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(path.delimiter) };
+    const merged = spawnSync(GIT, ["merge-tree", "--write-tree", "--no-messages", ...parents], { cwd: repo, env, encoding: "utf8" });
+    return merged.status !== 0 || merged.stdout.trim() !== treeOf(repo, commit);
+  } finally {
+    rmSync(objects, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 /**
@@ -258,6 +281,13 @@ export function surveyAuthors(repo, tip, { base, builder, ...scope }) {
     wrote.forEach((company) => companies.add(company));
     if (wording) wordings.push({ commit, ...wording });
     if (why) unexplained.push({ commit, why, ...(never ? { never } : {}) });
+    // The owner's word says who wrote the older commits. It clears nothing else about them.
+    if (earlier) {
+      for (const line of git(repo, "rev-list", "--parents", `${base}..${commit}`).trim().split("\n").filter(Boolean)) {
+        const [older, first] = line.split(" ");
+        if (brokeIsolation(repo, older, first, scope.records)) unexplained.push({ commit: older, why: BROKEN, never: true });
+      }
+    }
     if (!why && wrote.every((company) => company === builder)) continue;
     const from = earlier ? base : parent;
     others.push({ commit, earlier: Boolean(earlier), why: why ?? null, companies: [...new Set(wrote)].sort(), files: from ? Object.keys(changesBetween(repo, from, commit)) : [] });

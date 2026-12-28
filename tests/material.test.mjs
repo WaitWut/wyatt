@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { approvalLine, approvedLines, composeWork, identify, inspect, proveComplete, quoted, rebuild, sortEntries, workPrompt, readShare } from "../scripts/lib/material.mjs";
+import { approvalLine, approvedLines, composeWork, identify, inspect, proveComplete, quoted, rebuild, sortEntries, workPrompt, markPatch, readShare } from "../scripts/lib/material.mjs";
 import { compareWording, notCopyFile } from "../scripts/lib/wording.mjs";
 import { git, tempDir } from "./helpers/temp-repo.mjs";
 
@@ -188,18 +188,22 @@ test("an approval covers one version of one file, and never a submodule (fails i
   assert.throws(() => prompt(dir, `${head}^`, head, { approved: all }), /submodule cannot be left out/);
 });
 
-test("the log shows how much of each file was printed (fails if one file's lines stand in for another's, or a hunk of numbers hides them)", () => {
-  const patch = (...lines) => `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n${lines.join("\n")}\n`;
-  const patches = [
-    { file: "a", text: patch("+const first = 1;", "+const second = 2;", "+return shared(1);") },
-    { file: "b", text: patch("-const removed = 3;", "+return shared(1);") },
-    { file: "c", text: "Binary files a/c and b/c differ\n" },
-  ];
+test("the log shows how much of each patch was printed, by marks of its own (fails if another file, a few lines, or the middle of an output cut short stands in for it)", () => {
+  const mark = (text) => markPatch(Buffer.from(text), "0123456789ab");
+  const long = mark(`+${"caf\u00e9 ".repeat(20_000)}`);
+  assert.ok(long.codes.length > 20, "one long line has one mark");
+  assert.equal(long.bytes.toString("utf8").replace(/<<0123456789ab reading code \d+: \w{8}>>/g, ""), `+${"caf\u00e9 ".repeat(20_000)}`, "a mark cut a character in two");
+  const patches = [{ file: "a", ...mark("+}\n") }, { file: "b", ...mark("+}\n") }, { file: "c", ...long }];
   const share = (...outputs) => readShare(patches, outputs).map((entry) => entry.share);
-  assert.deepEqual(share(), [0, 0, null]);
-  assert.deepEqual(share("return shared(1);\n+++ b/x\n"), [0, 0, null], "a line both files have counted for one of them");
-  assert.deepEqual(share("+const first = 1;"), [0.5, 0, null]);
-  assert.deepEqual(share("   12  const first = 1;\nsrc/a.mjs:13:const second = 2;", "001.patch:5:-const removed = 3;"), [1, 1, null]);
+  assert.deepEqual(share("+}\n"), [0, 0, 0], "a file with nothing of its own counted as read");
+  assert.deepEqual(share(patches[0].bytes.toString("utf8")), [1, 0, 0]);
+  const text = patches[2].bytes.toString("utf8");
+  assert.ok(share(text.slice(0, 200))[2] < 0.05, "the first line stood in for the file");
+  assert.ok(share(text)[2] < 0.5, "the middle of an output that reaches the model cut short counted");
+  const pieces = Array.from({ length: Math.ceil(text.length / 12_000) }, (_, i) => text.slice(Math.max(0, i * 12_000 - 100), (i + 1) * 12_000));
+  assert.equal(share(...pieces)[2], 1);
+  assert.equal(mark("caf\xe9\n").codes.length, 2);
+  assert.equal(markPatch(Buffer.from([0x2b, 0xe9, 0x0a]), "0123456789ab").bytes.filter((byte) => byte === 0xe9).length, 1, "a byte that is not UTF-8 was changed");
 });
 
 test("a wording edit changes words and nothing else (fails if a label, a placeholder, a link, a setting or code can change under that name)", () => {

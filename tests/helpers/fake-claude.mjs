@@ -20,9 +20,10 @@
 //   FAKE_CLAUDE_COUNT      the input tokens it reports (default: a third of the prompt)
 //   FAKE_CLAUDE_STATUS    a status event it sends, as JSON
 //   FAKE_CLAUDE_FINAL     a final report that differs from what the model answered
+//   FAKE_CLAUDE_REMOVES  a file it removes, as another run could meanwhile
 //   FAKE_RESULT           the answer (default "none" for the check, else "Looks fine.")
 
-import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 const args = process.argv.slice(2);
@@ -48,6 +49,7 @@ if (env.FAKE_CODEX_LOG) {
     }) + "\n",
   );
 }
+if (env.FAKE_CLAUDE_REMOVES) rmSync(env.FAKE_CLAUDE_REMOVES, { force: true });
 const asked = args[args.indexOf("--model") + 1];
 const session = randomUUID();
 const emit = (event) => process.stdout.write(JSON.stringify({ ...event, session_id: session }) + "\n");

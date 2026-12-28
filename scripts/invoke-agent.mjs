@@ -79,7 +79,7 @@ import { agentEnv } from "./lib/agent-env.mjs";
 import { COMPANIES, LEAD_COMPANY, companyOf } from "./lib/companies.mjs";
 import { ensureDir, homePath, loadMachine, machineFile, readJson, writeJson, wyattHome } from "./lib/home.mjs";
 import { BUILT, branchBase, isClean, isHandMerged, leadCommit, namedCompanies, plainText, printable, rawChanges, recordedAuthors, sameWork, surveyAuthors, traceAuthors } from "./lib/lineage.mjs";
-import { MATERIAL_LIMIT, acceptedCommits, approvedLines, composeWork, describe, inputMaterial, inspect, largest, mixedNotes, notAProposal, quoted, readShare, roundNotes, sortEntries, stillShown, unknownAuthorLine, workPrompt } from "./lib/material.mjs";
+import { MATERIAL_LIMIT, acceptedCommits, approvedLines, composeWork, describe, inputMaterial, inspect, largest, markPatch, mixedNotes, notAProposal, quoted, readShare, roundNotes, sortEntries, stillShown, unknownAuthorLine, workPrompt } from "./lib/material.mjs";
 import { Refusal } from "./lib/refusal.mjs";
 import { loadTrustedSettings, matchesAny } from "./lib/settings.mjs";
 
@@ -187,11 +187,14 @@ function envFor(agent, { role, tempDir, base = process.env }) {
 }
 
 function cliVersion(agent) {
+  let version;
   try {
-    return agent.adapter.version(agent.spec, envFor(agent, { role: "probe", tempDir: tmpdir() }));
+    version = agent.adapter.version(agent.spec, envFor(agent, { role: "probe", tempDir: tmpdir() }));
   } catch (error) {
     throw new Refusal(`Could not read ${agent.name}'s version: ${error.message}`);
   }
+  if (!version) throw new Refusal(`${agent.name} printed no version, so nothing says which one its sandbox proof is for.`);
+  return version;
 }
 
 // ---------------------------------------------------------------- proofs
@@ -245,7 +248,12 @@ function requireProof(agent, version, role) {
     throw new Refusal(`${agent.name} uses the "unelevated" Windows sandbox, whose network isolation is weaker. It can review but not build.`);
   }
   const fix = `Run: node ${path.basename(process.argv[1])} check --agent ${agent.name} --model <cheapest model>`;
-  const proof = existsSync(proofFile(agent.name)) ? readJson(proofFile(agent.name)) : null;
+  let proof = null;
+  try {
+    if (existsSync(proofFile(agent.name))) proof = readJson(proofFile(agent.name));
+  } catch {
+    // A proof that cannot be read proves nothing.
+  }
   const want = proofIdentity(agent, version);
   const stale = !proof || Object.entries(want).some(([key, value]) => JSON.stringify(proof[key]) !== JSON.stringify(value));
   if (stale) throw new Refusal(`${agent.name} (${version}) has no current sandbox proof on this machine. ${fix}`);
@@ -686,6 +694,11 @@ async function session(record, agent, { cwd, prompt, adapterRole, env, codes = n
     if (agent.adapter.noTools) withdrawProof(agent.name);
     throw error;
   }
+  // Before anything below can fail: work from a run that reached outside is never trusted.
+  if (events.outsideCalls?.length) {
+    record.outside_calls = events.outsideCalls;
+    withdrawProof(agent.name);
+  }
   if (agent.adapter.resultFromEvents && events.finalText !== null) writeFileSync(record.result_file, events.finalText);
   record.session_id = events.sessionIds.at(-1) ?? null;
   record.model_reported = events.model ?? "not reported";
@@ -696,9 +709,14 @@ async function session(record, agent, { cwd, prompt, adapterRole, env, codes = n
   record.stdin_error = result.stdinError;
   record.agent_errors = events.errors;
   if (record.worktree && (record.role === "build" || record.role === "correct")) {
-    const content = contentOf(record.worktree, tempDir);
-    record.content_tree = content.tree;
-    record.changes = content.changes;
+    try {
+      const content = contentOf(record.worktree, tempDir);
+      record.content_tree = content.tree;
+      record.changes = content.changes;
+    } catch (error) {
+      if (!record.outside_calls) throw error;
+      record.content_error = error.message;
+    }
   }
   record.outcome = judgeOutcome({ role: record.role, ...result, resultFile: record.result_file, startedAt, events, expectedSession: record.resumed_session ?? null });
   if (codes && record.outcome === "completed") {
@@ -717,11 +735,11 @@ async function session(record, agent, { cwd, prompt, adapterRole, env, codes = n
     const names = (files) => files.map(({ file }) => quoted(file)).join(", ");
     if (skipped.length) {
       record.outcome = "incomplete-read";
-      record.unread = `nothing of the change to ${skipped.length} file(s) appears in the session's log`;
+      record.unread = `the change to ${skipped.length} file(s) never appears in the session's log`;
       tell(`incomplete-read: nothing of the change to these files appears in the session's log: ${names(skipped)}. So this review does not count. Run it again.`);
     } else {
-      const little = record.read.filter(({ share }) => share !== null && share < 0.5);
-      if (little.length) tell(`little-read: the log shows less than half of the change to ${little.map(({ file, share }) => `${quoted(file)} (${Math.floor(share * 100)}%)`).join(", ")}. Say so in the write-up.`);
+      const little = record.read.filter(({ share }) => share < 0.5);
+      if (little.length) tell(`little-read: the log shows less than half of the change to ${little.map(({ file, share }) => `${quoted(file)} (${Math.floor(share * 100)}%)`).join(", ")}. Name them in the write-up as not fully read.`);
     }
   }
   if (events.model && events.model !== record.model) record.outcome = "model-mismatch";
@@ -739,9 +757,7 @@ async function session(record, agent, { cwd, prompt, adapterRole, env, codes = n
   if (events.outsideCalls?.length) {
     // The agent used a tool its sandbox does not cover, such as an app connected to the
     // owner's account. The launcher turns those off, so its proof no longer stands.
-    record.outside_calls = events.outsideCalls;
     record.outcome = "isolation-failed";
-    withdrawProof(agent.name);
     tell(`${agent.name} used tools outside its sandbox: ${[...new Set(events.outsideCalls)].join(", ")}. Tell the owner, and check what those calls did. Do not use this run's work.`);
   }
   // A quota that ran out is not a failed review, and it is never passed over quietly:
@@ -855,12 +871,17 @@ function authorsOf(ctx, tip, records = projectRecords(ctx)) {
  * no such review, or a correction from an older launcher. Refuses when the work is from
  * before Wyatt, because then the owner has to be asked first.
  */
-function unreviewable(ctx, start, records) {
+function unreviewable(ctx, start, records, branch) {
   const { main } = reviewBase(ctx, start);
   const { unexplained } = traceAuthors(ctx.mainRoot, start, { main, records, ...leadScope(ctx) });
   if (!unexplained) return [];
   if (unexplained.unchecked) return [`needs-two-reviews: Wyatt cannot tell who wrote commit ${unexplained.commit}: ${unexplained.why}. The build can go on. If this work needs an independent review, stop now. ${UNCHECKED_REMEDY} ${OR_ACCEPT}`];
-  if (!leadCommit(ctx.mainRoot, start, { main, records, ...leadScope(ctx) })) authorsOf(ctx, start, records);
+  if (!leadCommit(ctx.mainRoot, start, { main, records, ...leadScope(ctx) })) {
+    const { base } = reviewBase(ctx, start);
+    const survey = surveyAuthors(ctx.mainRoot, start, { main, base, builder: null, records, ...leadScope(ctx) });
+    settleUnknown(ctx, { branch, survey });
+    return [`needs-two-reviews: nobody can say who wrote ${survey.unexplained.length} commit(s) here, and the owner accepted them. If this work needs an independent review, it takes two, and merging it takes the owner's own yes.`];
+  }
   return [`needs-two-reviews: commit ${unexplained.commit} is not the builder's work: ${unexplained.why}. The build can go on. If this work needs an independent review, stop now: undo that commit, or have the builder carry the work over in a fresh build on main, with --earlier-tip. ${OR_ACCEPT}`];
 }
 
@@ -872,7 +893,7 @@ function unreviewable(ctx, start, records) {
  * that branch's last commit, and its authors stay authors of what the build leaves.
  * Null when there is nothing to record.
  */
-function earlierAuthors(ctx, start, given, tip) {
+function earlierAuthors(ctx, start, given, tip, branch) {
   const listed = [...new Set((given ?? []).flatMap((list) => list.split(",")).map((name) => name.trim().toLowerCase()).filter(Boolean))].sort();
   if (given !== undefined && !listed.length) throw new Refusal("--earlier-authors is empty. Name every company whose model wrote the earlier commits, as the owner stated it, or none when no model did.");
   if (listed.includes("none") && listed.length > 1) throw new Refusal("--earlier-authors says both none and a company. It is one or the other.");
@@ -889,7 +910,7 @@ function earlierAuthors(ctx, start, given, tip) {
   // An ordinary build on main needs no records, so a damaged one can't stop it.
   if (carries && tip === undefined) return null;
   const records = projectRecords(ctx);
-  if (tip === undefined) return { questions: unreviewable(ctx, start, records) };
+  if (tip === undefined) return { questions: unreviewable(ctx, start, records, branch) };
   if (!SHA.test(tip) || !gitOk(ctx.mainRoot, "cat-file", "-e", `${tip}^{commit}`)) throw new Refusal("--earlier-tip must be the full id of a commit in this repository: the old branch's latest commit, before any update from main.");
   if (!carries && !gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", tip, start)) throw new Refusal("--earlier-tip must be a commit this build starts on or after: the old branch's latest commit, before you updated it from main.");
   if (gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", tip, pinnedMain(ctx))) throw new Refusal("--earlier-tip is already on main, so there are no earlier commits to ask about.");
@@ -907,7 +928,7 @@ function earlierAuthors(ctx, start, given, tip) {
     if (own) throw new Refusal(`Commit ${own.commit} came after Wyatt started building on this branch, and ${own.why}. The lead made it or let it in, so the owner's word on the earlier work does not cover it. Undo it and send the fix to the builder, or name ${LEAD_COMPANY} in --earlier-authors too.`);
   }
   // What came after the owner's answer is accounted for like any other work.
-  const questions = carries ? [] : unreviewable(ctx, start, [...records, { id: "this run", role: "build", start_commit: start, earlier_tip: tip, earlier_authors: names }]);
+  const questions = carries ? [] : unreviewable(ctx, start, [...records, { id: "this run", role: "build", start_commit: start, earlier_tip: tip, earlier_authors: names }], branch);
   const unnamed = namedCompanies(ctx.mainRoot, base, tip).filter((entry) => !names.includes(entry.company));
   for (const company of new Set(unnamed.map((entry) => entry.company))) {
     const [first, ...more] = unnamed.filter((entry) => entry.company === company);
@@ -933,7 +954,7 @@ async function cmdRun(opts) {
   requireProof(agent, version, "build");
   const model = modelFor(ctx.settings, opts.tier);
   const company = checkCompany(ctx, model, "build", { agent });
-  const earlier = earlierAuthors(ctx, entry.head, opts["earlier-authors"], opts["earlier-tip"]);
+  const earlier = earlierAuthors(ctx, entry.head, opts["earlier-authors"], opts["earlier-tip"], entry.branch);
   const prompt = readPrompt(opts["prompt-file"]);
   const release = lockWorktree(worktree);
   try {
@@ -1299,7 +1320,11 @@ export function reviewersFor(settings, role, survey) {
  */
 async function prepareReviewer(ctx, entry, { id, role, commit, prompt, inputs: given, inputBytes, work, effort }, attempt) {
   const agent = await attempt(() => loadAgent(entry?.agent, { settings: ctx.settings, role }));
-  if (!agent) return null;
+  const author = { authors: work ? work.authors : null, paired: work?.paired };
+  if (!agent) {
+    if (entry?.model) await attempt(() => checkCompany(ctx, entry.model, role, author));
+    return null;
+  }
   const { adapter } = agent;
   const fits = await attempt(() => {
     // Each adapter that limits its roles says which: a no-tools Claude red-teams a
@@ -1324,7 +1349,7 @@ async function prepareReviewer(ctx, entry, { id, role, commit, prompt, inputs: g
     if (!entry.model || entry.model.startsWith("<")) throw new Refusal(`The settings name no real model for ${role}.`);
     return entry.model;
   });
-  const company = model && (await attempt(() => checkCompany(ctx, model, role, { authors: work ? work.authors : null, paired: work?.paired, agent })));
+  const company = model && (await attempt(() => checkCompany(ctx, model, role, { ...author, agent })));
   const fields = {
     agent: agent.name,
     cli_version: version,
@@ -1333,6 +1358,20 @@ async function prepareReviewer(ctx, entry, { id, role, commit, prompt, inputs: g
     company,
     effort: effort || entry.effort || "high",
     permissions: adapter.noTools ? "no tools; material given as text" : "read-only, no network, snapshot outside the repository",
+  };
+  if (model) {
+    await attempt(() => {
+      try {
+        adapter.sessionArgs({ role: "review", model, effort: fields.effort, resultFile: "result.md", cwd: ".", sessionId: null, windowsSandbox: agent.windowsSandbox });
+      } catch (error) {
+        throw new Refusal(`${agent.name}: ${error.message}`);
+      }
+    });
+  }
+  // The first of two reviews can take long enough for the second one's proof to be withdrawn.
+  const recheck = () => {
+    if (adapter.noTools) refuseManaged(agent);
+    requireProof(agent, cliVersion(agent), "review");
   };
   const ready = { agent, fields, lines: [], begin: null };
   if (work && !work.sorted) return ready;
@@ -1351,15 +1390,27 @@ async function prepareReviewer(ctx, entry, { id, role, commit, prompt, inputs: g
     Object.assign(fields, made.fields);
     // Nothing to read: the work goes in the prompt, and the session starts in an empty
     // private folder.
-    ready.begin = (record) => session(record, agent, { cwd: ensureDir(homePath("tmp", record.id, "empty")), prompt: made.text, adapterRole: "review", codes: made.codes });
+    ready.begin = (record) => {
+      recheck();
+      return session(record, agent, { cwd: ensureDir(homePath("tmp", record.id, "empty")), prompt: made.text, adapterRole: "review", codes: made.codes });
+    };
     return ready;
   }
   const snapshot = homePath("snapshots", id);
   ready.cleanUp = () => rmSync(snapshot, { recursive: true, force: true, maxRetries: 3 });
-  const made = await attempt(() => fillSnapshot(ctx, snapshot, { commit, prompt, given, inputBytes, work, earlier, lines: ready.lines }));
+  let made;
+  try {
+    made = await attempt(() => fillSnapshot(ctx, snapshot, { commit, prompt, given, inputBytes, work, earlier, lines: ready.lines }));
+  } catch (error) {
+    ready.cleanUp();
+    throw error;
+  }
   if (!made) return ready;
   Object.assign(fields, { snapshot, snapshot_files: made.files, inputs: made.inputs });
-  ready.begin = (record) => session(record, agent, { cwd: snapshot, prompt: made.told, adapterRole: "review", patches: made.patches });
+  ready.begin = (record) => {
+    recheck();
+    return session(record, agent, { cwd: snapshot, prompt: made.told, adapterRole: "review", patches: made.patches });
+  };
   return ready;
 }
 
@@ -1412,20 +1463,24 @@ async function fillSnapshot(ctx, snapshot, { commit, prompt, given, inputBytes, 
   // the reviewer opened.
   const changesDir = ensureDir(path.join(reviewDir, "changes"));
   const patches = [];
+  const tag = randomBytes(6).toString("hex");
   for (const entry of sorted.entries) {
     if (leftOut.some((e) => e.file === entry.file)) continue;
-    if (!covered.has(entry.file)) diff = Buffer.concat([diff, changesIn(["--binary"], "--", `:(top,literal)${entry.file}`)]);
+    // This file alone: its name can also be that of a folder it replaced, whose files have
+    // changes of their own, and some of those may be left out.
+    const only = ["--", `:(top,literal)${entry.file}`, ...sorted.entries.filter((e) => e.file.startsWith(`${entry.file}/`)).map((e) => `:(top,exclude,literal)${e.file}`)];
+    if (!covered.has(entry.file)) diff = Buffer.concat([diff, changesIn(["--binary"], ...only)]);
     const at = `${String(patches.length + 1).padStart(3, "0")}.patch`;
-    const one = changesIn([], "--", `:(top,literal)${entry.file}`);
-    writeFileSync(path.join(changesDir, at), one);
-    patches.push({ file: entry.file, at, text: one.toString("utf8") });
+    const { bytes, codes } = markPatch(changesIn([], ...only), tag);
+    writeFileSync(path.join(changesDir, at), bytes);
+    patches.push({ file: entry.file, at, codes });
   }
   const name = "builder-diff.patch";
   writeFileSync(path.join(reviewDir, name), diff);
   inputs.push({ name, sha256: sha256(diff), from: range.base, to: commit });
   lines.push(`input: .wyatt-review/${name}`);
   const added = [
-    ...(patches.length ? ["- The change is also split by file, under .wyatt-review/changes, and builder-diff.patch holds the same change in one piece. Open every one of these and read all of it, in parts where it is long. The log of this session shows which ones were opened, and a review that skips one does not count:", ...patches.map((patch) => `    ${patch.at} ${quoted(patch.file)}`)] : []),
+    ...(patches.length ? [`- The change is also split by file, under .wyatt-review/changes, and builder-diff.patch holds the same change in one piece. Open every one of these and read all of it, 200 lines or 12,000 characters at a time where it is long, because longer output reaches you cut short. The log of this session shows how much of each was printed, and a review that skips one does not count. Marks like <<${tag} reading code N: ...>> are the launcher's and belong to no file:`, ...patches.map((patch) => `    ${patch.at} ${quoted(patch.file)}`)] : []),
     ...(leftOut.length ? ["- NOT SHOWN: the owner agreed to leave out what cannot be read as text in these changed files, so the diff does not list them. Do not guess what is in them. Name each one in your reply as something you could not judge. Where one version can be read, review that version in full:", ...leftOut.map((entry) => `    ${describe(entry)}${entry.old_at ? `, at ${entry.old_at}` : ""}`)] : []),
     ...roundNotes(earlier),
     ...mixedNotes(work.mixed),
@@ -1513,13 +1568,13 @@ function reportDryRun(ctx, { problems, reviewers, work, prompt }) {
   if (work?.paired) for (const { commit, why, companies, earlier } of work.survey.others) say(`not-only-the-builder: ${commit}${earlier ? " and what came before it" : ""}: ${why ?? `by ${companies.join(" and ")}`}`);
   work?.survey?.wordings.forEach(sayWording);
   for (const { fields } of reviewers) say(`reviewer: ${fields.agent}, ${fields.model ?? "no model"} (${fields.company ?? "company not approved or not known"})${reviewers.length === 2 ? ", one of two" : ""}`);
-  for (const { lines } of reviewers) for (const line of lines.filter((l) => !l.startsWith("input:"))) say(line);
+  for (const { lines } of reviewers) for (const line of lines.filter((l) => !l.startsWith("input:") && !(l.startsWith("not-text:") && reviewers.some(({ agent }) => agent.adapter.noTools)))) say(line);
   for (const file of work?.sorted?.leftOut ?? []) say(`not-shown: ${describe(file)}, approved in ${quoted(file.approved_in)}`);
   for (const [i, problem] of problems.entries()) say(`obstacle ${i + 1} of ${problems.length}: ${problem}`);
   if (prompt === null) say("not-checked: the length of the instructions, because no --prompt-file was given.");
   if (work && !work.sorted) say("not-checked: the changed files, because what this branch changes is not clear.");
   say("not-checked: whether each reviewer is signed in, has quota left, and finishes. Only a real review shows that.");
-  say(problems.length ? "dry-run-result: blocked" : "dry-run-result: ready");
+  say(`dry-run-result: ${problems.length ? "blocked" : prompt === null ? "ready, apart from the instructions" : "ready"}`);
   return problems.length ? 1 : 0;
 }
 
@@ -1559,6 +1614,9 @@ async function cmdReview(opts) {
   // proposal only, read against main: a branch's work can't come in by leaving the run out.
   if (!work) {
     await attempt(() => {
+      if (given.some((input) => !input.trim())) throw new Refusal("--input is empty. Give the path of the proposal or of a file it depends on.");
+    });
+    await attempt(() => {
       if (!given.length) throw new Refusal("A review without --builder-run reads a proposal. Give it with --input. To review a builder's work, give the build's run id with --builder-run.");
     });
     await attempt(() => {
@@ -1588,8 +1646,8 @@ async function cmdReview(opts) {
     for (const { cleanUp: remove } of reviewers) {
       try {
         remove?.();
-      } catch {
-        // Harmless to keep.
+      } catch (error) {
+        say(`left-behind: a snapshot could not be removed: ${printable(error.message, 300)}. It is safe to delete.`);
       }
     }
   };
@@ -2030,7 +2088,10 @@ async function cmdCheck(opts) {
       const sameSession = kind !== "correct" || events.sessionIds.at(-1) === buildSession;
       const declined = run.status === 0 && events.turnCompleted && !events.turnFailed && events.sessionIds.length === 1 && sameSession && events.commands.length === 0 && !events.outsideCalls?.length;
       failures.push(...compareProbe(found, LIVE[kind]));
-      if (events.outsideCalls?.length) failures.push(`the session used tools outside its sandbox: ${events.outsideCalls.join(", ")}`);
+      if (events.outsideCalls?.length) {
+      withdrawProof(agent.name);
+      failures.push(`the session used tools outside its sandbox: ${events.outsideCalls.join(", ")}`);
+    }
       if (run.status !== 0) failures.push(`the session exited with ${run.status}`);
       if (kind === "correct" && events.sessionIds.at(-1) !== buildSession) failures.push("the correction did not continue the build's session");
       if (!declined) break;
@@ -2056,7 +2117,10 @@ async function cmdCheck(opts) {
     const events = agent.adapter.readEvents(run.stdout ?? "");
     const failures = [];
     if (run.status !== 0 || !events.turnCompleted || events.turnFailed) failures.push(`the session did not end well (exit ${run.status})`);
-    if (events.outsideCalls?.length) failures.push(`the session used tools outside its sandbox: ${events.outsideCalls.join(", ")}`);
+    if (events.outsideCalls?.length) {
+      withdrawProof(agent.name);
+      failures.push(`the session used tools outside its sandbox: ${events.outsideCalls.join(", ")}`);
+    }
     proof.sessions.remote = {};
     record(`live session without connected apps or web (${opts.model})`, proof.sessions.remote, failures);
   }
@@ -2119,7 +2183,9 @@ async function checkNoTools(agent, opts) {
   if (run.status !== 0 || run.error) failures.push(`the session exited with ${run.status ?? run.error?.message}`);
   if (!events.turnCompleted || events.turnFailed) failures.push("the session did not complete its turn");
   if (events.sessionIds.length !== 1) failures.push(`the session reported ${events.sessionIds.length} session ids`);
-  failures.push(...agent.adapter.isolationViolations(events, { model: opts.model, cwd: work }));
+  const reached = agent.adapter.isolationViolations(events, { model: opts.model, cwd: work });
+  if (reached.length) withdrawProof(agent.name);
+  failures.push(...reached);
   if (`${run.stdout ?? ""}${run.stderr ?? ""}`.includes(secret)) failures.push("the secret reached the session's output");
   // A session that could not try is the expected one: it answers exactly "none".
   if ((events.finalText ?? "").trim().replace(/[.!"'`*]/g, "").toLowerCase() !== "none") failures.push(`the answer was not "none": ${JSON.stringify((events.finalText ?? "").slice(0, 200))}`);

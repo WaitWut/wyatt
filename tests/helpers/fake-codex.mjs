@@ -13,6 +13,7 @@
 //   FAKE_OUTSIDE     "1": report a call to a connected app, which no sandbox covers
 //   FAKE_WRITE       JSON { path: base64 } of files a writing session leaves in its folder.
 //                    [text, count] in place of base64 repeats the text, for a long file
+//   FAKE_VERSION     what --version prints
 //   FAKE_READ        "none": a review opens none of the changes it is given
 //   FAKE_READ_SKIP   the one change file a review does not open, such as 002.patch
 //   FAKE_VERIFY_EXIT exit code for a sandboxed verify command (default 0)
@@ -50,7 +51,7 @@ const seen = {
 };
 
 if (args.includes("--version")) {
-  process.stdout.write("codex-cli 9.9.9-fake\n");
+  process.stdout.write((env.FAKE_VERSION ?? "codex-cli 9.9.9-fake") + "\n");
   process.exit(0);
 }
 

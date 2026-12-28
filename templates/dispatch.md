@@ -276,9 +276,15 @@ companies. It prints one `wyatt-run:` and one `outcome:` for the two together:
   write-up. A blocking finding in what they changed is not yours to set aside: it gets fixed,
   or the owner decides.
 - `merge: needs the owner's own yes` means exactly that, whatever they allowed for this run.
-- Fix what the reviews find with a build on the branch as it is, and run both reviews on the
-  whole change again. That is the second round. If the branch only came to need two reviews
-  after its first round, leave out `--after-review`: the launcher says so.
+- **Fixing what the reviews find.** When the commits the owner accepted came after the
+  builder's last run, never undo them: a commit made again has a new id, and the owner's yes
+  does not cover it. Dispatch a new build that starts at the branch's latest commit, with the
+  original brief and the blocking findings. Then verify, commit, verify the commit, and run
+  the `sensitive-red-team-command` with that build's run id. Both reviewers read everything
+  again, and that is the second round. In every other case the usual correction and
+  `follow-up-review-command` work, with the run id printed for the two together. If the
+  launcher refuses `--after-review`, because the first round was one review or covered an
+  earlier build, leave it out and use the `sensitive-red-team-prompt`.
 
 **Commits nobody can account for.** The refusal lists each one with the reason. First do what
 it says to avoid the question. If that cannot be done, show the owner the list, say in plain
@@ -306,8 +312,8 @@ included. A review has these outcomes besides `completed`:
   files, and the merge needs the owner's yes (rulebook section 10).
 - **`incomplete-read`.** Nothing shows that all of the work reached the reviewer: codes are
   missing from its reply, or the log of a reviewer that reads files never shows some changed
-  file. It does not count as a round. Run it again. A `little-read:` line is not a failure,
-  but the write-up names those files.
+  file. It does not count as a round. Run it again. A `little-read:` line names files the log
+  shows less than half of. Say so in the write-up, and name them when you ask about the merge.
 - **A refusal over size.** Split the work into briefs that merge one at a time, or ask the
   owner. `run`, `correct` and `verify` print `review-size:` and `review-cannot-show:` lines
   long before this, so act on those when they appear.

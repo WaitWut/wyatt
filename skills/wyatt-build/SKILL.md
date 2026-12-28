@@ -204,7 +204,9 @@ Mark each finding **blocking** or **note**.
       two reviews, the owner decides about a blocking finding in work that is not only the
       builder's.
    3. Nothing blocking: the review is done. Go to step 4.
-   4. Something blocking: undo the local commit but keep the files, with
+   4. Something blocking, on a branch with commits the owner accepted after the builder's
+      last run: undo nothing, and do what section 4 of `templates/dispatch.md` says under
+      "Two reviews". Otherwise, something blocking: undo the local commit but keep the files, with
       `git -C <worktree> reset <start commit>`. This is safe only because the branch
       has not been pushed or updated from main. Send only the blocking findings to the
       builder with the `correction-command` and `correction-prompt` blocks. Then go
@@ -306,15 +308,18 @@ changes since main, including the older work. The steps above apply except as sa
 **First, who wrote it?** The launcher has no record of the older commits, so it needs the
 owner's word. Show the owner who the commits credit and ask which companies' models wrote
 the branch. Every company that wrote any of it counts, however small its part, and a fix
-you made counts as yours. If nobody knows, stop and ask the owner what to do. Give the
+you made counts as yours. If nobody knows, stop and ask the owner what to do: they can
+accept the exact commits, with the lines a plain `dispatch-command` prints when it refuses
+them, and the branch then takes two reviews. Otherwise give the
 answer when you dispatch, with the `follow-on-dispatch-command` block: the companies, or
 `none` when people wrote it all, and the old branch's latest commit, which is the last one
-the answer covers. The launcher then picks a reviewer from none of them, and refuses if the
-settings have none. If it prints `check-with-owner:`, settle that with the owner before
+the answer covers. The launcher then picks a reviewer from none of them, or two when there is
+none. If it prints `check-with-owner:`, settle that with the owner before
 going on.
 
-With a Codex builder and a Claude reviewer, a branch Claude wrote and Codex then fixes has
-nobody left to review it. Tell the owner that before the build, not after.
+With a Codex builder and a Claude reviewer, a branch Claude wrote and Codex then fixes takes
+two reviews, one by each, and the owner's own yes to the merge (section 4 of
+`templates/dispatch.md`). Tell the owner that before the build, not after.
 
 1. **One at a time, from the bottom.** Where branches are stacked, take the lowest one all
    the way to merged before starting the next.
