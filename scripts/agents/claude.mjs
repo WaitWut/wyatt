@@ -37,6 +37,13 @@ export const ownCredentials = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
 /** The adapter writes the result file itself, from the session's final event. */
 export const resultFromEvents = true;
 
+/**
+ * The longest prompt for finished work, in characters. Measured on 2026-12-28: 1,450,840
+ * characters of code arrived whole, as 594,029 tokens of a window of 1,000,000. It needs a
+ * model with that window; a smaller one ends in an error, not in a short read.
+ */
+export const workLimit = 1_500_000;
+
 const SYSTEM_PROMPT = [
   "You are an independent reviewer started by Wyatt's launcher.",
   "You have no tools: you cannot read files, run commands or reach anything.",
@@ -118,6 +125,9 @@ export function sessionArgs({ role, model, effort }) {
     "--permission-mode",
     "default",
     "--include-hook-events",
+    // Never summarize the material to make room: a summary is not the work.
+    "--autocompact",
+    "1M",
     "--output-format",
     "stream-json",
     "--verbose",
@@ -137,8 +147,17 @@ export function sessionArgs({ role, model, effort }) {
 // a tool result, a type this adapter does not know) is a violation, so a new version
 // of Claude Code that changes its report fails closed until the kit is updated.
 const SYSTEM_SUBTYPES = new Set(["init", "post_turn_summary", "status", "api_retry", "thinking_tokens"]);
+// What a status event may say. "compacting" would mean the material was being summarized.
+const STATUSES = new Set([undefined, null, "requesting"]);
 const EVENT_TYPES = new Set(["system", "assistant", "rate_limit_event", "result"]);
 const ANSWER_BLOCKS = new Set(["text", "thinking", "redacted_thinking"]);
+
+/** The tokens the session says it read, cached ones included, or null when it does not say. */
+function tokensIn(result) {
+  const sum = (...counts) => (counts.every((n) => n === undefined || Number.isFinite(n)) && counts.some(Number.isFinite) ? counts.reduce((total, n) => total + (n ?? 0), 0) : null);
+  const { usage } = result;
+  return usage ? sum(usage.input_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens) : null;
+}
 
 /**
  * Read the stream-json lines. Returns what the launcher judges by: the session ids, the
@@ -156,6 +175,8 @@ export function readEvents(text) {
   let turnCompleted = false;
   let turnFailed = false;
   let finalText = null;
+  let inputTokens = null;
+  const said = [];
   let results = 0;
   let answered = false;
   for (const line of text.split(/\r?\n/)) {
@@ -176,13 +197,21 @@ export function readEvents(text) {
     if (event.type === "system") {
       if (!SYSTEM_SUBTYPES.has(event.subtype)) unexpected.push(`event system/${event.subtype}`);
       if (event.subtype === "init") inits.push(event);
+      if (event.subtype === "status" && (!STATUSES.has(event.status) || Object.keys(event).some((key) => /compact/i.test(key) && event[key]))) unexpected.push(`status ${JSON.stringify(event.status ?? "compact")}`);
     }
     if (event.type === "assistant") {
       assistantModels.add(typeof event.message?.model === "string" ? event.message.model : "(not reported)");
-      for (const block of event.message?.content ?? []) {
+      const content = event.message?.content ?? [];
+      if (!Array.isArray(content)) unexpected.push("an answer that is not a list of blocks");
+      for (const block of Array.isArray(content) ? content : []) {
         if (block?.type === "tool_use" || block?.type === "server_tool_use" || /tool/.test(block?.type ?? "")) toolCalls.push(String(block.name ?? block.type));
         else if (!ANSWER_BLOCKS.has(block?.type)) unexpected.push(`answer block ${block?.type}`);
-        if (block?.type === "text" && block.text?.trim()) answered = true;
+        if (block?.type !== "text") continue;
+        if (typeof block.text !== "string") unexpected.push("an answer whose text is not text");
+        else {
+          said.push(block.text);
+          if (block.text.trim()) answered = true;
+        }
       }
     }
     if (event.type === "result") {
@@ -195,6 +224,7 @@ export function readEvents(text) {
       }
       if (typeof event.result === "string") finalText = event.result;
       for (const used of Object.keys(event.modelUsage ?? {})) usageModels.add(used);
+      inputTokens = tokensIn(event);
     }
   }
   if (results !== 1) {
@@ -204,6 +234,15 @@ export function readEvents(text) {
   if (!answered) {
     turnFailed = true;
     errors.push("no answer from the model");
+  }
+  // The report must be what the model said, to its end, and all of it is kept.
+  if (finalText !== null && turnCompleted) {
+    const flat = (value) => value.replace(/\s+/g, " ").trim();
+    if (flat(said.join("")).endsWith(flat(finalText))) finalText = said.join("\n\n");
+    else {
+      turnFailed = true;
+      errors.push("the final report is not what the model answered");
+    }
   }
   const init = inits[0] ?? null;
   const list = (value) => (Array.isArray(value) ? value : null);
@@ -226,6 +265,7 @@ export function readEvents(text) {
     turnFailed,
     errors,
     finalText,
+    inputTokens,
     commands: [],
   };
 }

@@ -13,6 +13,8 @@
 //   2. A path that resolves nowhere, because the file was renamed or never existed.
 //   3. A file listed under "Must not change" that the instructions also tell the
 //      builder to change. A brief like that can only end with the builder stopping.
+//   4. Sensitive work with a file its independent reviewer cannot be shown. The owner has
+//      to agree to leave that out, and used to find out only after the build.
 // It also checks that the brief names a model tier and an effort level, and that the
 // project's read-only paths are listed as off limits.
 //
@@ -24,13 +26,16 @@
 
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { findProjectRoot, loadSettings } from "./lib/settings.mjs";
+import { findProjectRoot, loadSettings, matchesAny } from "./lib/settings.mjs";
 
 const TIERS = ["mechanical", "default", "reasoning", "escalation"];
 
 // Inline-code spans that look like a repository path, with an optional :line or :line-line.
 const CITATION =
   /`([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,12})(?::(\d+)(?:-(\d+))?)?`/g;
+
+// Files a reviewer that reads text cannot be shown.
+const NOT_TEXT = /\.(?:pdf|png|jpe?g|gif|webp|avif|ico|bmp|tiff?|psd|zip|gz|7z|tar|docx?|xlsx?|pptx?|woff2?|ttf|otf|eot|mp[34]|mov|wav|webm|sqlite|db|exe|dll|wasm|jar)$/i;
 
 const ALWAYS_SKIP = new Set(["node_modules", ".git", "dist", ".next", "build"]);
 
@@ -102,6 +107,30 @@ export async function checkBrief(briefPath, { root, settings }) {
   }
   if (!section(markdown, /^###\s+Effort\s*$/m)) {
     failures.push('no "### Effort" heading; every brief names its effort level');
+  }
+
+  // --- what the independent review will meet --------------------------------------
+  const areas = settings.sensitive_areas ?? [];
+  const named = [...withoutMustNotChange(section(markdown, /^##\s+Files\s*$/m) ?? "").matchAll(/`([^`\s]+)`/g)].map((m) => m[1]);
+  const touched = areas.filter((area) => named.some((file) => matchesAny(file, area.paths ?? [])));
+  const review = section(markdown, /^##\s+Independent review\s*$/m);
+  const answer = (label) => review?.match(new RegExp(`^\\s*-\\s+\\*\\*${label}:\\*\\*([^\\n]*(?:\\n(?!\\s*-\\s|\\s*\\n|#).*)*)`, "m"))?.[1].trim() ?? "";
+  const area = answer("Sensitive area");
+  const unreadable = answer("Files a reviewer can't read as text");
+  const isNone = (text) => /^none\b(?!\s*\/)/i.test(text);
+  const unfilled = (text) => !text || /^none\s*\//i.test(text);
+  const pictures = named.filter((file) => NOT_TEXT.test(file) && !unreadable.includes(file));
+  if (!review) {
+    if (touched.length) failures.push(`this brief changes the sensitive area ${touched.map((a) => a.name).join(", ")}, but has no "## Independent review" section saying so`);
+    else if (areas.length) warnings.push('no "## Independent review" section; say whether this touches a sensitive area');
+  } else if (unfilled(area)) {
+    failures.push('"Sensitive area" under "## Independent review" is not filled in');
+  } else if (isNone(area)) {
+    if (touched.length) failures.push(`"Sensitive area" says none, but the files belong to ${touched.map((a) => a.name).join(", ")}`);
+  } else {
+    if (unfilled(unreadable)) failures.push(`this is sensitive work, so "Files a reviewer can't read as text" under "## Independent review" must be filled in`);
+    if (pictures.length) failures.push(`${pictures.join(", ")} cannot be shown to the independent reviewer as text. List it under "Files a reviewer can't read as text"`);
+    if (!unfilled(unreadable) && !isNone(unreadable)) warnings.push("the independent review will need the owner's yes to leave out the files a reviewer can't read. Tell the owner before dispatch");
   }
 
   // --- citations ---------------------------------------------------------------
@@ -186,6 +215,14 @@ function countLines(text) {
   const lines = text.split(/\r?\n/);
   if (lines.length > 1 && lines.at(-1) === "") lines.pop();
   return lines.length;
+}
+
+/** The "Files" section without its "Must not change" bullet: what the brief may touch. */
+function withoutMustNotChange(files) {
+  const start = files.search(/^\s*-\s+\*\*Must not change:?\*\*:?/m);
+  if (start === -1) return files;
+  const next = files.slice(start + 1).search(/^\s*-\s+\*\*/m);
+  return files.slice(0, start) + (next === -1 ? "" : files.slice(start + 1 + next));
 }
 
 /** Text of a heading's section, up to the next heading of the same or higher level. */

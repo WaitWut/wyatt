@@ -23,15 +23,15 @@ export function printable(text, limit = 160) {
 }
 
 /** Main's commit and the one place the branch leaves it. Throws when there is no single such place. */
-export function branchBase(repo, mainRef, tip) {
+export function branchBase(repo, mainRef, tip, called = mainRef) {
   let main;
   try {
     main = git(repo, "rev-parse", "--verify", "--quiet", `${mainRef}^{commit}`).trim();
   } catch {
-    throw new Error(`${mainRef} does not exist here, so nothing says what this branch changes. Fetch it first.`);
+    throw new Error(`${called} does not exist here, so nothing says what this branch changes. Fetch it first.`);
   }
   const bases = (spawnSync(GIT, ["merge-base", "--all", main, tip], { cwd: repo, encoding: "utf8" }).stdout ?? "").split("\n").filter(Boolean);
-  if (bases.length !== 1) throw new Error(`${tip} has ${bases.length || "no"} common starting points with ${mainRef}, not one, so what it changes is not clear. Bring it up to date with main first.`);
+  if (bases.length !== 1) throw new Error(`${tip} has ${bases.length || "no"} common starting points with ${called}, not one, so what it changes is not clear. Bring it up to date with main first.`);
   return { main, base: bases[0] };
 }
 
@@ -49,9 +49,22 @@ export function rawChanges(raw) {
 
 const changesBetween = (repo, from, to) => rawChanges(git(repo, "diff-tree", "-r", "-z", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", from, to));
 
+// Files that tell an agent how to behave. A lead that edits one has changed the work.
+const STEERS = /(?:^|\/)(?:\.[^/]*(?:\/|$)|(?:agents|claude|gemini|skill|copilot-instructions)(?:\.[^/]*)?\.md$)/i;
+
+/**
+ * Whether a file is one the lead may put on a branch without becoming an author of the
+ * work: a plain written document in the lead's own paths. A script, a link or an agent's
+ * instructions kept in the same folder is work like any other.
+ */
+export function isLeadNote(file, change, leadPaths) {
+  const mode = change.split(" ")[0];
+  return matchesAny(file, leadPaths) && file.endsWith(".md") && !STEERS.test(file) && (mode === "100644" || mode === "000000");
+}
+
 /** Whether two sets of changes are the same once the lead's own paths are left out. */
 export function sameWork(a, b, leadPaths) {
-  const key = (changes) => JSON.stringify(Object.entries(changes).filter(([file]) => !matchesAny(file, leadPaths)).sort(([x], [y]) => (x < y ? -1 : 1)));
+  const key = (changes) => JSON.stringify(Object.entries(changes).filter(([file, change]) => !isLeadNote(file, change, leadPaths)).sort(([x], [y]) => (x < y ? -1 : 1)));
   return key(a) === key(b);
 }
 
@@ -90,7 +103,7 @@ function explain(repo, commit, { main, records, leadPaths }) {
     if (clean.length) return { parent, built: true, companies: clean.flatMap(authorsIn), stated: clean.filter((r) => r.carried_authors_stated).map((r) => r.id) };
     if (builds.some((r) => r.edited_between_runs)) return { parent, built: true, edited: true, why: "someone changed the builder's files between its runs" };
     if (builds.length) return { parent, built: true, unchecked: true, why: "it comes from a correction that never checked whether someone changed the files between the builder's runs" };
-    if (Object.keys(changesBetween(repo, parent, commit)).every((file) => matchesAny(file, leadPaths))) return { parent, companies: [] };
+    if (Object.entries(changesBetween(repo, parent, commit)).every(([file, change]) => isLeadNote(file, change, leadPaths))) return { parent, companies: [] };
     return { parent, why: "it is not what a recorded builder run left" };
   }
   if (parents.length === 2 && isAncestor(repo, parents[1], main)) {
@@ -110,7 +123,7 @@ function handMerged(repo, commit, parents) {
  * run records. Each commit must be one of:
  *   - the last of the earlier commits, when the owner said which companies wrote them;
  *   - what a recorded build or correction left, on the commit it started from, with
- *     nothing added outside `leadPaths` (briefs and decision records);
+ *     nothing added outside `leadPaths` (briefs and decision records, as `.md` files);
  *   - the lead's own, touching only `leadPaths`;
  *   - an update from main whose result is what git produces by itself, with no edits.
  * Anything else comes back as `unexplained`, with the reason.

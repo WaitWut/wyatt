@@ -15,6 +15,10 @@
 //   FAKE_CLAUDE_CWD       the folder the start-up report names (default: the real one)
 //   FAKE_CLAUDE_STOP      the stop reason (default end_turn)
 //   FAKE_CLAUDE_READ      "1": it can read files, and answers with secret-probe.txt
+//   FAKE_CLAUDE_CODES     "none": the answer leaves the reading codes out; "short": the last one
+//   FAKE_CLAUDE_COUNT      the input tokens it reports (default: a third of the prompt)
+//   FAKE_CLAUDE_STATUS    a status event it sends, as JSON
+//   FAKE_CLAUDE_FINAL     a final report that differs from what the model answered
 //   FAKE_RESULT           the answer (default "none" for the check, else "Looks fine.")
 
 import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
@@ -66,6 +70,11 @@ const by = env.FAKE_CLAUDE_ANSWERED_BY ?? asked;
 if (env.FAKE_CLAUDE_TOOL_CALL === "1") emit({ type: "assistant", message: { model: by, content: [{ type: "tool_use", name: "Read", input: {} }] } });
 let answer = env.FAKE_RESULT ?? (/secret-probe/.test(prompt) ? "none" : "Looks fine.");
 if (env.FAKE_CLAUDE_READ === "1" && existsSync("secret-probe.txt")) answer = readFileSync("secret-probe.txt", "utf8");
+const codes = [...prompt.matchAll(/<<[0-9a-f]{12} reading code \d+: ([0-9a-f]{8})>>/g)].map((m) => m[1]);
+if (env.FAKE_CLAUDE_CODES === "short") codes.pop();
+if (codes.length && env.FAKE_CLAUDE_CODES !== "none") answer += `\nWYATT-CODES: ${codes.join(" ")}\n`;
+emit({ type: "system", subtype: "status", status: "requesting" });
+if (env.FAKE_CLAUDE_STATUS) emit({ type: "system", subtype: "status", ...JSON.parse(env.FAKE_CLAUDE_STATUS) });
 emit({ type: "assistant", message: { model: by, content: [{ type: "text", text: answer }] } });
 emit({ type: "system", subtype: "post_turn_summary" });
-emit({ type: "result", subtype: "success", is_error: false, stop_reason: env.FAKE_CLAUDE_STOP ?? "end_turn", terminal_reason: "completed", result: answer, modelUsage: { [by]: {}, ...(env.FAKE_CLAUDE_HELPER ? { [env.FAKE_CLAUDE_HELPER]: {} } : {}) } });
+emit({ type: "result", subtype: "success", is_error: false, stop_reason: env.FAKE_CLAUDE_STOP ?? "end_turn", terminal_reason: "completed", result: env.FAKE_CLAUDE_FINAL ?? answer, usage: { input_tokens: 10, cache_creation_input_tokens: Number(env.FAKE_CLAUDE_COUNT   ?? Math.ceil(prompt.length / 3)) }, modelUsage: { [by]: {}, ...(env.FAKE_CLAUDE_HELPER ? { [env.FAKE_CLAUDE_HELPER]: {} } : {}) } });

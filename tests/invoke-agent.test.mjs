@@ -12,9 +12,10 @@ import { git, makeProject } from "./helpers/temp-repo.mjs";
 import { companyOf } from "../scripts/lib/companies.mjs";
 import { agentEnv } from "../scripts/lib/agent-env.mjs";
 import { resolveShim } from "../scripts/agents/shim.mjs";
+import * as claude from "../scripts/agents/claude.mjs";
 import { readEvents, sessionArgs } from "../scripts/agents/codex.mjs";
-import { isHandMerged, leadCommit, rawChanges, recordedAuthors, traceAuthors } from "../scripts/lib/lineage.mjs";
-import { compareProbe, EXPECTED, judgeOutcome, lockWorktree, readProbe, readVerdict } from "../scripts/invoke-agent.mjs";
+import { isHandMerged, isLeadNote, leadCommit, rawChanges, recordedAuthors, traceAuthors } from "../scripts/lib/lineage.mjs";
+import { compareProbe, EXPECTED, judgeOutcome, lockWorktree, readProbe, readVerdict, unreadPart } from "../scripts/invoke-agent.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const launcher = path.join(here, "..", "scripts", "invoke-agent.mjs");
@@ -367,7 +368,7 @@ test("version 1 settings are refused with a pointer to migration (fails if the n
 });
 
 /** What the fake builder leaves in its worktree. */
-const writes = (files) => ({ FAKE_WRITE: JSON.stringify(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, Buffer.from(text).toString("base64")]))) });
+const writes = (files) => ({ FAKE_WRITE: JSON.stringify(Object.fromEntries(Object.entries(files).map(([file, text]) => [file, Array.isArray(text) ? text : Buffer.from(text).toString("base64")]))) });
 
 const commitAll = (dir, message = "land") => {
   git(dir, "add", "-A");
@@ -445,10 +446,12 @@ test("a no-tools Claude red-teams verified work from the pull request's diff and
   assert.deepEqual(call.credentials, [], "a credential reached the reviewer");
   const tag = call.prompt.match(/WYATT REVIEW MATERIAL ([0-9a-f]{12}) begins/)?.[1];
   assert.ok(tag, "the material has no tagged start");
-  assert.match(call.prompt, new RegExp(`----- ${tag} file "invoice\\.mjs" at [0-9a-f]{40}, \\d+ bytes, sha256 [0-9a-f]{16} -----\\nexport const total`), "the touched file is not in the prompt whole");
-  assert.match(call.prompt, /\+export const total/, "the diff is not in the prompt");
-  assert.ok(call.prompt.trimEnd().endsWith(`===== WYATT REVIEW MATERIAL ${tag} ends. =====`), "the material's real end is not tagged");
-  assert.match(call.prompt, /file "bom\.txt" at [0-9a-f]{40}, 6 bytes, starts with a UTF-8 byte order mark/, "the material hid a byte order mark");
+  assert.match(call.prompt, new RegExp(`----- ${tag} file "invoice\\.mjs" added, the whole file: \\d+ bytes, sha256 [0-9a-f]{16} -----\\nexport const total`), "the touched file is not in the prompt whole");
+  assert.equal(call.prompt.split("export const total").length, 2, "the file was sent more than once");
+  assert.equal(call.prompt.split(`===== WYATT REVIEW MATERIAL ${tag} ends. =====`).length, 2, "the material's real end is not tagged");
+  assert.ok(call.prompt.startsWith("Do the brief.") && call.prompt.lastIndexOf("Do the brief.") > call.prompt.indexOf(`${tag} ends.`), "the instructions are not on both sides of the material");
+  assert.equal(flagValue(call.args, "--autocompact"), "1M", "the reviewer may summarize the work to make room");
+  assert.match(call.prompt, /file "bom\.txt" added, the whole file: 6 bytes, starts with a UTF-8 byte order mark/, "the material hid a byte order mark");
 
   for (const env of [{ FAKE_CLAUDE_TOOL_CALL: "1" }, { FAKE_CLAUDE_HOOK: "1" }, { FAKE_CLAUDE_ANSWERED_BY: "claude-other" }, { FAKE_CLAUDE_HELPER: "gpt-test-small" }]) {
     p.launch(p.project.main, ["check", "--agent", "claude", "--model", "claude-test"]);
@@ -540,9 +543,9 @@ test("a red team of a builder's work needs verified, committed, readable work, a
   rmSync(bare, { recursive: true });
 
   const binary = sensitiveProject(t, { work: { "logo.bin": "\u0000\u0001binary" } });
-  assert.match(binary.redTeam().stderr, /cannot be shown that way: logo\.bin \(binary\)/);
+  assert.match(binary.redTeam().stderr, /cannot be shown that way: "logo\.bin" \(unknown binary data, 8 bytes, added\)/);
   const latin1 = sensitiveProject(t, { work: { "names.txt": Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]) } });
-  assert.match(latin1.redTeam().stderr, /names\.txt \(not UTF-8\)/, "a file that is not UTF-8 text reached a text-only reviewer");
+  assert.match(latin1.redTeam().stderr, /"names\.txt" \(text that is not UTF-8/, "a file that is not UTF-8 text reached a text-only reviewer");
   const nothing = sensitiveProject(t, { work: {} });
   assert.match(nothing.redTeam().stderr, /no change/, "a red team passed a branch with nothing in it");
 
@@ -780,6 +783,181 @@ test("an Antigravity reviewer that runs out of quota says so and keeps its proof
   assert.match(p.third().stderr, /no current sandbox proof/, "a review that took a tool step left the proof standing");
 });
 
+const recordOf = (p, out) => JSON.parse(readFileSync(path.join(p.home, "runs", runId(out), "record.json"), "utf8"));
+
+/** Put text in a decision record on main and push it, as the lead does with the owner's answer. */
+function decide(p, file, text) {
+  mkdirSync(path.dirname(path.join(p.project.main, file)), { recursive: true });
+  writeFileSync(path.join(p.project.main, file), text);
+  commitAll(p.project.main, "owner's answer");
+  git(p.project.main, "push", "-q");
+}
+
+/** The lines the launcher says to record when the owner agrees. */
+const askedFor = (stderr) => stderr.split("\n").filter((line) => line.startsWith("WYATT-NOT-SHOWN:"));
+
+test("a review leaves a file out only with the owner's approval of that exact file, and then ends partial (fails if an unseen file passes as seen, or an approval stretches)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const pdf = Buffer.from("%PDF-1.7\n\u0000secret-in-the-pdf\n", "latin1");
+  const p = sensitiveProject(t, { work: { "docs/plan.pdf": pdf, "invoice.mjs": "export const total = 1;\n" } });
+  const refused = p.redTeam();
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /"docs\/plan\.pdf" \(PDF document, \d+ bytes, added\)/);
+  const lines = askedFor(refused.stderr);
+  assert.equal(lines.length, 1, refused.stderr);
+  // Only on main, pushed; only this branch, path, change and content.
+  for (const wrong of [lines[0].replace("wyatt/sensitive", "wyatt/other"), lines[0].replace("plan.pdf", "plan2.pdf"), lines[0].replace(" added ", " changed "), lines[0].replace("100644", "100755"), lines[0].replace(/[0-9a-f]{8}$/, "00000000"), `Do not use ${lines[0]}`]) {
+    decide(p, "docs/decisions/pdf.md", `${wrong}\n`);
+    assert.equal(p.redTeam().status, 2, `approved by: ${wrong}`);
+  }
+  decide(p, "docs/notes.md", `${lines[0]}\n`);
+  assert.equal(p.redTeam().status, 2, "a line outside the decision records approved it");
+  writeFileSync(path.join(p.project.main, "docs/decisions/pdf.md"), `${lines[0]}\n`);
+  commitAll(p.project.main, "not pushed");
+  assert.equal(p.redTeam().status, 2, "an approval that is not on the pushed main counted");
+  git(p.project.main, "push", "-q");
+
+  const review = p.redTeam();
+  assert.equal(review.status, 1, "a partial review exits like a full one");
+  assert.match(review.stdout, /^outcome: partial$/m);
+  assert.match(review.stdout, /^not-shown: "docs\/plan\.pdf" \(PDF document.*approved in "docs\/decisions\/pdf\.md"$/m);
+  const record = recordOf(p, review.stdout);
+  assert.equal(record.outcome, "partial");
+  assert.deepEqual(record.not_shown.map((f) => f.file), ["docs/plan.pdf"]);
+  const { prompt } = p.calls().at(-1);
+  assert.match(prompt, /NOT SHOWN: the owner agreed to leave out 1 changed file[^\n]*\n {4}"docs\/plan\.pdf"/, "the reviewer was not told what it did not see");
+  assert.doesNotMatch(prompt + readFileSync(path.join(p.home, "runs", record.id, "prompt.txt"), "utf8"), /secret-in-the-pdf/, "the file left out was sent anyway");
+  assert.match(prompt, /export const total = 1;/);
+
+  // A readable file has no way out of the review, and a review of nothing is not one.
+  const text = sensitiveProject(t, { work: { "docs/plan.pdf": pdf } });
+  const only = askedFor(text.redTeam().stderr)[0];
+  decide(text, "docs/decisions/pdf.md", `${only}\n`);
+  assert.match(text.redTeam().stderr, /nothing to review/);
+  const readable = sensitiveProject(t, { work: { "a.mjs": "a\n", "b.mjs": "b\n" } });
+  const blob = git(readable.work.dir, "rev-parse", "HEAD:a.mjs");
+  decide(readable, "docs/decisions/a.md", `WYATT-NOT-SHOWN: branch "wyatt/sensitive" added "a.mjs" 000000->100644 ${"0".repeat(40)}->${blob}\n`);
+  const whole = readable.redTeam();
+  assert.match(whole.stdout, /^outcome: completed$/m, whole.out);
+  assert.match(readable.calls().at(-1).prompt, /file "a\.mjs" added/, "a readable file was left out");
+});
+
+test("a reviewer that reads files doesn't get what the owner left out either (fails if the snapshot or the diff still holds it)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const settings = { ...CLAUDE_REVIEW, review: { ...V2.review, sensitive_red_team: undefined, red_team: { agent: "codex", model: "gpt-test-big" } } };
+  const p = setup(t, { settings });
+  const { dir } = p.tree("byhand");
+  writeFileSync(path.join(dir, "older.mjs"), "x\n");
+  writeFileSync(path.join(dir, "plan.pdf"), "%PDF-1.7\n\u0000secret-in-the-pdf\n");
+  const tip = commitAll(dir, "older");
+  const run = p.launch(dir, ["run", "--worktree", dir, "--start", tip, "--brief", BRIEF, "--tier", "default", "--earlier-tip", tip, "--earlier-authors", "anthropic", "--prompt-file", p.prompt]);
+  assert.equal(p.launch(dir, ["verify", "--run", runId(run.stdout)]).status, 0);
+  const red = () => p.launch(p.project.main, ["review", "--role", "red-team", "--builder-run", runId(run.stdout), "--commit", "wyatt/byhand", "--prompt-file", p.prompt]);
+  const before = red();
+  assert.equal(before.status, 0, before.out);
+  assert.match(before.stdout, /^not-text: "plan\.pdf"/m);
+  const { now } = recordOf(p, before.stdout).review_files.find((f) => f.file === "plan.pdf");
+  decide(p, "docs/decisions/pdf.md", `WYATT-NOT-SHOWN: branch "wyatt/byhand" added "plan.pdf" 000000->100644 ${"0".repeat(40)}->${now}\n`);
+  const after = red();
+  assert.match(after.stdout, /^outcome: partial$/m, after.out);
+  const record = recordOf(p, after.stdout);
+  assert.equal(existsSync(path.join(record.snapshot, "plan.pdf")), false, "the snapshot holds the file");
+  assert.ok(existsSync(path.join(record.snapshot, "older.mjs")));
+  assert.doesNotMatch(readFileSync(path.join(record.snapshot, ".wyatt-review", "builder-diff.patch"), "utf8"), /plan\.pdf/);
+  assert.match(p.calls().at(-1).prompt, /NOT SHOWN[^\n]*\n {4}"plan\.pdf"/);
+});
+
+test("a review counts only when everything sent is shown to have arrived (fails if a cut-short read passes)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = sensitiveProject(t, { work: { "long.mjs": ["x", 250_000] } });
+  for (const [env, why] of [[{ FAKE_CLAUDE_CODES: "none" }, /lacks reading code\(s\) 1, 2, 3, 4 of 4/], [{ FAKE_CLAUDE_CODES: "short" }, /lacks reading code\(s\) 4 of 4/], [{ FAKE_CLAUDE_COUNT: "500" }, /reports 510 input tokens/]]) {
+    const review = p.redTeam(env);
+    assert.equal(review.status, 1);
+    assert.match(review.stdout, /^outcome: incomplete-read$/m, JSON.stringify(env));
+    assert.match(review.stdout, why);
+  }
+  const ok = p.redTeam();
+  assert.equal(ok.status, 0, ok.out);
+  // A breach still withdraws the proof when the codes are missing too.
+  assert.match(p.redTeam({ FAKE_CLAUDE_CODES: "none", FAKE_CLAUDE_TOOL_CALL: "1" }).stdout, /^outcome: isolation-failed$/m);
+  assert.match(p.redTeam().stderr, /no current sandbox proof/);
+});
+
+test("a second round names what the first never saw, and follows only a finished first round of the same work (fails if a file nobody read passes as read)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = sensitiveProject(t, { work: { "a.mjs": "a\n", "same.mjs": "s\n", "names.txt": Buffer.from([0x63, 0xe9, 0x0a]) } });
+  decide(p, "docs/decisions/names.md", `${askedFor(p.redTeam().stderr)[0]}\n`);
+  const first = p.redTeam();
+  assert.match(first.stdout, /^outcome: partial$/m, first.out);
+  const failed = p.redTeam({ FAKE_CLAUDE_CODES: "none" });
+  assert.match(p.redTeam({}, ["--after-review", runId(failed.stdout)]).stderr, /ended "incomplete-read"/);
+  assert.match(p.redTeam({}, ["--after-review", p.buildId]).stderr, /not a red team/);
+  git(p.work.dir, "reset", "-q", p.work.start);
+  const fix = p.launch(p.work.dir, ["correct", "--run", p.buildId, "--prompt-file", p.prompt], writes({ "a.mjs": "fixed\n", "names.txt": "caf\u00e9\n", "new.mjs": "n\n" }));
+  assert.equal(p.launch(p.work.dir, ["verify", "--run", runId(fix.stdout)]).status, 0);
+  commitAll(p.work.dir);
+  const second = p.redTeam({}, ["--after-review", runId(first.stdout)]);
+  assert.equal(second.status, 0, second.out);
+  const { prompt } = p.calls().at(-1);
+  assert.match(prompt, /never shown these files\. Review each of them in full, as a first review:\n {4}"names\.txt"\n {4}"new\.mjs"\n- These files changed after that review:\n {4}"a\.mjs"\n- READING/);
+  assert.equal(recordOf(p, second.stdout).after_review, runId(first.stdout));
+
+  const other = landWork(p, "other");
+  const crossed = p.launch(p.project.main, ["review", "--role", "red-team", "--builder-run", other.buildId, "--commit", "wyatt/other", "--prompt-file", p.prompt, "--after-review", runId(first.stdout)]);
+  assert.match(crossed.stderr, /reviewed other work/);
+  const file = path.join(p.home, "runs", runId(first.stdout), "record.json");
+  const { review_files: _, ...older } = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify(older));
+  assert.match(p.redTeam({}, ["--after-review", runId(first.stdout)]).stderr, /older launcher/);
+});
+
+test("the owner hears early that a review will be refused, and the run goes on (fails if the first sign is the refusal, or the warning stops a build)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = setup(t, { settings: CLAUDE_REVIEW });
+  const { dir, start } = p.tree("big");
+  const run = p.launch(dir, ["run", "--worktree", dir, "--start", start, "--brief", BRIEF, "--tier", "default", "--prompt-file", p.prompt], writes({ "plan.pdf": "%PDF-1.7\n\u0000\n", "big.txt": ["word ", 190_000] }));
+  assert.equal(run.status, 0, run.out);
+  assert.match(run.stdout, /^review-size: this branch comes to 95\d{4} characters of the 1500000 .*Largest: "big\.txt"/m);
+  assert.match(run.stdout, /^review-cannot-show: "plan\.pdf" \(PDF document/m);
+  assert.equal(git(dir, "status", "--porcelain").split("\n").length, 2, "measuring changed the worktree");
+  assert.match(p.launch(dir, ["verify", "--run", runId(run.stdout)]).stdout, /^review-size: /m);
+  const smaller = p.launch(dir, ["correct", "--run", runId(run.stdout), "--prompt-file", p.prompt], writes({ "big.txt": "word\n" }));
+  assert.doesNotMatch(smaller.stdout, /^review-size: /m);
+  assert.match(smaller.stdout, /^review-cannot-show: /m);
+  rmSync(path.join(dir, "plan.pdf"));
+  assert.doesNotMatch(p.launch(dir, ["correct", "--run", runId(smaller.stdout), "--prompt-file", p.prompt]).stdout, /^review-/m);
+
+  const plain = setup(t);
+  const other = plain.tree("codex-reviews");
+  assert.doesNotMatch(plain.launch(other.dir, ["run", "--worktree", other.dir, "--start", other.start, "--brief", BRIEF, "--tier", "default", "--prompt-file", plain.prompt], writes({ "plan.pdf": "%PDF\u0000" })).stdout, /^review-/m, "a project with no text-only reviewer was warned about one");
+});
+
+test("a set of code changes can't pass as a proposal (fails if finished work can be reviewed without its authors being checked)", { skip: !windows && "the self-check is Windows only" }, (t) => {
+  const p = setup(t);
+  const review = (name, text) => {
+    const file = path.join(p.home, name);
+    writeFileSync(file, text);
+    return p.launch(p.project.main, ["review", "--role", "red-team", "--commit", "HEAD", "--prompt-file", p.prompt, "--input", file]);
+  };
+  assert.match(review("plan.md", "# Plan\n\ndiff --git a/x b/x\n").stderr, /a set of code changes, not a proposal/);
+  assert.match(review("plan.md", "Look:\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n").stderr, /not a proposal/);
+  assert.match(review("work.patch", "anything\n").stderr, /not a proposal/);
+  const ok = review("plan.md", "# Plan\n\n---\n\nUse git diff --stat first.\n");
+  assert.equal(ok.status, 0, ok.out);
+  assert.match(ok.stdout, /^reviews: a proposal\. This does not count as a review of finished work\.$/m);
+});
+
+test("the no-tools reviewer's report is read strictly (fails if summarized material, or a report the model did not give, counts)", () => {
+  const read = (...events) => claude.readEvents(events.map((event) => JSON.stringify(event)).join("\n"));
+  const says = (text) => ({ type: "assistant", message: { model: "claude-test", content: [{ type: "text", text }] } });
+  const result = (text, more = {}) => ({ type: "result", subtype: "success", is_error: false, stop_reason: "end_turn", terminal_reason: "completed", result: text, usage: { input_tokens: 3, cache_read_input_tokens: 4 }, ...more });
+  const good = read({ type: "system", subtype: "status", status: "requesting" }, { type: "system", subtype: "status", status: null }, says("All fine."), result("All fine."));
+  assert.deepEqual([good.unexpected, good.turnCompleted, good.finalText, good.inputTokens], [[], true, "All fine.", 7]);
+  for (const status of [{ status: "compacting" }, { status: "something new" }, { status: null, compact_result: "success" }]) {
+    assert.equal(read({ type: "system", subtype: "status", ...status }, says("a"), result("a")).unexpected.length, 1, JSON.stringify(status));
+  }
+  assert.equal(read(says("Do not merge."), result("Merge.")).turnCompleted, false, "a report the model did not give was accepted");
+  assert.equal(read(says("Part one."), says("Part two."), result("Part two.")).finalText, "Part one.\n\nPart two.", "the start of a report in two parts was lost");
+  assert.ok(read(says({ not: "text" }), result("a")).unexpected.length, "an answer that is not text was let through");
+  assert.equal(read(says("a"), result("a", { usage: undefined })).inputTokens, null);
+  assert.ok(unreadPart({ codes: ["ab"], length: 100 }, { inputTokens: null }, "ab"), "a session that never said how much it read passed");
+});
+
 test("a follow-on build on a branch Wyatt didn't build gets the older work reviewed too, whether or not it changes anything (fails if the older work is missing from what the reviewer gets)", { skip: !windows && "the self-check is Windows only" }, (t) => {
   const p = setup(t, { settings: CLAUDE_REVIEW });
   const proved = p.launch(p.project.main, ["check", "--agent", "claude", "--model", "claude-test"]);
@@ -821,8 +999,7 @@ test("a follow-on build on a branch Wyatt didn't build gets the older work revie
     assert.match(prompt, new RegExp(`manifest: ${expected.length} files changed`), `${name}: the reviewer got more or less than the branch's own change`);
     for (const file of expected) {
       const text = readFileSync(path.join(dir, `${file}.mjs`), "utf8").trim();
-      assert.ok(prompt.includes(`\n+${text}\n`), `${name}: ${file}.mjs is missing from the diff`);
-      assert.match(prompt, new RegExp(`file "${file}\\.mjs" at [0-9a-f]{40}, .* -----\\n${text}`), `${name}: ${file}.mjs is not there whole`);
+      assert.match(prompt, new RegExp(`file "${file}\\.mjs" added, .* -----\\n${text}`), `${name}: ${file}.mjs is not there whole`);
     }
     assert.ok(!prompt.includes("mainOnly"), `${name}: main's own change was shown as the branch's`);
   }
@@ -865,6 +1042,17 @@ test("every commit since main is accounted for (fails if foreign work, a merge w
   writeFileSync(path.join(dir, "docs/decisions/later.md"), "why\n");
   commitAll(dir);
   assert.deepEqual(trace([build]), { companies: ["openai"], stated: [], unexplained: null });
+
+  // In the lead's own folders, only plain notes: not scripts, links or an agent's instructions.
+  for (const file of ["docs/decisions/run.mjs", "docs/decisions/AGENTS.md", "docs/decisions/CLAUDE.local.md", "docs/decisions/.claude/x.md", "docs/decisions/page.mdx", "docs/decisions/LOUD.MD"]) {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), "x\n");
+    commitAll(dir);
+    assert.ok(trace([build]).unexplained, `${file} passed as a note`);
+    git(dir, "reset", "-q", "--hard", "HEAD^");
+  }
+  assert.ok(isLeadNote("docs/decisions/a.md", "000000 0", lead));
+  for (const mode of ["100755", "120000", "160000"]) assert.equal(isLeadNote("docs/decisions/a.md", `${mode} abc`, lead), false, mode);
 
   writeFileSync(path.join(p.main, "other.txt"), "main moved\n");
   commitAll(p.main);

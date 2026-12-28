@@ -28,3 +28,10 @@ Briefs, files or issues that depend on this, and anything that now has to change
 For big proposals only: a summary of what the second opinion and the red team each
 said, what changed because of them, and what the lead disagreed with and why. If
 either was skipped on the owner's word, say so here.
+
+## Files left out of an independent review
+
+Only when the owner agreed that a review may go ahead without files the reviewer cannot
+read as text. Say what each file is, that the owner agreed, and when. Then paste the
+lines the launcher printed, unchanged, each on a line of its own. Delete this section
+otherwise.

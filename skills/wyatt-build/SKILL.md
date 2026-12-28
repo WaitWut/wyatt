@@ -75,7 +75,9 @@ and stop. Do not hand the owner commands to carry.
    unused number. List the folder and open pull requests first; treat untracked
    brief files as taken.
 3. Fill every section. Tier and effort each get their own field. Every fact about
-   the code gets `file:line`, read today.
+   the code gets `file:line`, read today. In a sensitive area, say which files a reviewer
+   can't read as text. If there are any, tell the owner now that the review will need
+   their yes to leave those out, and that merging it will need another.
 4. Go through the nine checks in rulebook section 5.
 5. Run the brief checker. Fix every FAIL. Read every warning.
 6. Get the brief onto main: run the direct-to-main check, then commit and push it
@@ -125,6 +127,9 @@ and stop. Do not hand the owner commands to carry.
    usually an agent that has not proved its sandbox on this machine (run the check
    it names) or a worktree that is not locked or not clean. Never work around a
    refusal.
+7. A `review-size:` or `review-cannot-show:` line matters when the work needs the
+   independent review in section 5. Then tell the owner now, and split the work or settle
+   the file before going on.
 
 ## 3. Review
 
@@ -181,6 +186,8 @@ Mark each finding **blocking** or **note**.
       newest verify run passed on exactly the committed content, and refuses a reviewer
       from any author's company. A fresh session from your own company is allowed only when
       your company wrote none of the work.
+      If it refuses because it cannot show a file, or ends `partial` or `incomplete-read`,
+      do what that section says. Never leave a file out without the owner's yes.
    2. Sort every finding into blocking or note, by the rulebook's list and not by the
       reviewer's label. Put the notes in one issue. Do not fix them.
    3. Nothing blocking: the review is done. Go to step 4.
@@ -189,7 +196,8 @@ Mark each finding **blocking** or **note**.
       has not been pushed or updated from main. Send only the blocking findings to the
       builder with the `correction-command` and `correction-prompt` blocks. Then go
       through section 3 and steps 1 and 2 again.
-   5. Run one second round, with the same command and the `follow-up-review-prompt`.
+   5. Run one second round, with the `follow-up-review-command` and
+      `follow-up-review-prompt` blocks and the first round's run id.
    6. Still blocking: stop and ask the owner the question in rulebook section 4. Never
       start a third round without their yes.
 
@@ -226,6 +234,10 @@ yourself in work that needs an independent review, because the launcher will not
 edits: undo it with `git merge --abort`, and have the builder carry the work over in a fresh
 build on main. Dispatch that with `carry-over-dispatch-command`, so the work's authors stay
 its authors.
+
+**A review that ended `partial`.** Ask the owner before merging, every time, even when they
+said yes for the whole run: name each file the reviewer did not see, and say what it is.
+In a sensitive area with a single brief, put this in the one question below.
 
 **Sensitive area, single brief.** Ask one question now, in place of the start-of-run
 question and the sign-off below: show the result, name the area and what could go wrong

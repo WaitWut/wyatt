@@ -77,6 +77,7 @@ const EXPECTED_BLOCKS = [
   "verify-command",
   "second-opinion-command",
   "sensitive-red-team-command",
+  "follow-up-review-command",
   "follow-on-dispatch-command",
   "carry-over-dispatch-command",
   "second-opinion-prompt",

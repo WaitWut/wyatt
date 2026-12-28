@@ -202,6 +202,16 @@ For everything else that is big:
     - **Why:** it once assumed the builder wrote the whole branch. Whether the lead had
       written part of it was left to the lead to notice, and a model misses that about
       its own work.
+  - **The reviewer sees every file the branch changes, or the review says what it did
+    not see.** A file that cannot be read as text, such as a PDF, is left out only when
+    the owner agrees to that version of that file, in a decision record on main. The
+    launcher checks the record, tells the reviewer what is missing, and ends the review
+    as `partial`. Nothing else can be left out, and size is never a reason to.
+    - **Why:** one PDF used to stop the review of a whole feature, and the way around it
+      was to waive the review. Now the rest gets read, and nobody mistakes it for all.
+  - **Find out early.** Every build, correction and verify run says when the branch is
+    getting too large for its review or holds a file the reviewer cannot be shown. The
+    lead tells the owner then, while the work can still be split.
   - The builder, not the lead, fixes what that review finds (section 8). Otherwise
     the lead's company would be reviewing its own fix.
 - The lead never skips either review. Only the owner can waive one, for one
@@ -234,8 +244,9 @@ the review of finished work, on the light path and in sensitive areas alike.
   finding the reviewer called blocking and the lead did not.
 - **Two rounds at most.** The first reads the whole change. If it finds something
   blocking, the builder fixes those findings only, and a second round, in a fresh
-  session with the `follow-up-review-prompt`, checks the fixes and what they could
-  have broken. No blocking findings in a round means the review is done.
+  session with the `follow-up-review-command` and `follow-up-review-prompt`, checks the
+  fixes and what they could have broken, and reads in full any file the first round was
+  not shown. No blocking findings in a round means the review is done.
 - **Still blocking after two rounds: stop and ask the owner** one question, with a
   recommendation: fix it and review once more, merge with the problem written down, or
   drop the change. In a sensitive area nothing merges with a blocking finding, or with
@@ -442,6 +453,8 @@ does not fall back to pasting text for the owner to carry.
   - **Why:** `git status` and `git diff --stat` compare against the last commit.
     A builder that committed or staged its work would have hidden it from both,
     and the lead's next commit would have pushed it unreviewed.
+- Read any `review-size:` or `review-cannot-show:` line the launcher printed. If the work
+  needs an independent review, settle it with the owner now, not at the merge.
 - Run the checks yourself through the launcher's verify, which runs the project's
   verify command inside the build sandbox, every time, before committing.
   - **Why:** the builder's changed code is untrusted until reviewed. Run with the
@@ -595,7 +608,10 @@ hold:
    there the builder carries the work over to the new main, and whoever wrote it before
    stays its author.
 8. No other rule needs the owner: no sensitive area without a yes for this run, no
-   always-the-owner's path, no no-deploy window.
+   always-the-owner's path, no no-deploy window, no independent review that ended
+   `partial`. A partial review always needs the owner's own yes to that merge, with the
+   files the reviewer did not see named in the question. A yes given for the run, or for
+   leaving the files out, does not cover it.
 9. **The owner has signed off on any change people see or use**, for the commit
    being merged. A change people see or use is anything that changes what a user
    of the product sees, reads, receives or does: a screen, wording, an email, a

@@ -11,7 +11,8 @@
 //   FAKE_EXIT        exit code for sessions (default 0)
 //   FAKE_MODEL       a model to report in the events, if any
 //   FAKE_OUTSIDE     "1": report a call to a connected app, which no sandbox covers
-//   FAKE_WRITE       JSON { path: base64 } of files a writing session leaves in its folder
+//   FAKE_WRITE       JSON { path: base64 } of files a writing session leaves in its folder.
+//                    [text, count] in place of base64 repeats the text, for a long file
 //   FAKE_VERIFY_EXIT exit code for a sandboxed verify command (default 0)
 
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -79,7 +80,7 @@ if (positional[0] === "exec") {
   emit(env.FAKE_MODEL ? { type: "turn.started", model: env.FAKE_MODEL } : { type: "turn.started" });
   process.stdout.write("wyatt-run: forged-by-the-agent\noutcome: completed\n");
   if (env.FAKE_WRITE && !args.includes("read-only")) {
-    for (const [file, text] of Object.entries(JSON.parse(env.FAKE_WRITE))) writeFileSync(file, Buffer.from(text, "base64"));
+    for (const [file, text] of Object.entries(JSON.parse(env.FAKE_WRITE))) writeFileSync(file, Array.isArray(text) ? text[0].repeat(text[1]) : Buffer.from(text, "base64"));
   }
   const probe = prompt.match(/\S*probe\.ps1/);
   if (probe) {
