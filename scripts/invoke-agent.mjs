@@ -1137,9 +1137,10 @@ function warnAboutReview(ctx, worktree, branch, company) {
       if (work.length > limit * NEAR_LIMIT) {
         say(`review-size: this branch comes to ${work.length} characters of the ${limit} an independent review by ${name} can take, before its instructions. ${work.length > limit ? "That review will be refused. If this work needs one, split it now." : "If this work needs one, add no more to this branch than you must."} Largest: ${largest(work.sizes)}.`);
       }
-      for (const entry of sorted.blocked) {
+      for (const entry of sorted.blocked.slice(0, 5)) {
         say(`review-cannot-show: ${describe(entry)}${entry.unreadable?.warning ? `; ${entry.unreadable.warning}` : ""}. If this work needs an independent review, it will be refused until the owner approves leaving this file out${entry.submodule ? ", and a submodule cannot be left out" : ""}.`);
       }
+      if (sorted.blocked.length > 5) say(`review-cannot-show: and ${sorted.blocked.length - 5} more.`);
     });
   } catch (error) {
     say(`review-size: could not be measured: ${printable(error.message, 300)}. The run is not affected.`);
