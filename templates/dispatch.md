@@ -107,9 +107,8 @@ instead, and replace the "Read and follow" line with:
 
 ## 2. Correcting a branch without a new brief
 
-Allowed only when every item is a named file, a named line and the exact change, at
-most five items, no new behaviour, and nothing in a sensitive area. It goes back to
-the same session, which the launcher finds from the run id.
+Rulebook section 8 says when this is allowed, including inside a sensitive area. It
+goes back to the same session, which the launcher finds from the run id.
 
 <!-- wyatt:copy-only correction-command -->
 ```powershell

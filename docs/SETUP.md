@@ -164,6 +164,10 @@ pull request per brief.
    changes a file you already have without showing you the change first. Where you
    already have an `AGENTS.md` or `CLAUDE.md`, it shows you the exact lines it
    would add, keeps what you wrote, and asks about anything that conflicts.
+   If the app already has its own rules for how AI agents plan, build, review or merge
+   work, Wyatt shows you one list of what would go, what replaces it and what stays.
+   Nothing on it is removed until you say yes. Rules kept outside the repository, such
+   as your personal skills, are yours to change; Wyatt tells you which ones.
 6. Say yes to the same short list as for a brand-new app, or change it. Wyatt runs
    the same safety check.
 7. Say yes to the setup: read the summary and merge it yourself.
@@ -192,6 +196,7 @@ merged or when it needs you.
   in Wyatt's install.md."
 - **"No shell on the builder's machine."** You are in a cloud session. Codex runs on
   your computer, so open your app's code in the desktop app or the terminal instead.
+  Before setup, a cloud session can still read your code and prepare the setup list.
 - **You're in a Claude Projects cloud thread.** Cloud threads run on Linux without
   your local setup, so Wyatt cannot run there. Start the thread on your own computer
   instead. See [platforms](platforms.md#cloud-sessions-and-claude-projects).

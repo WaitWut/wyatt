@@ -158,9 +158,8 @@ Mark each finding **blocking** or **note**.
 - Small, exact, in scope: fix it yourself after the builder's turn has ended, and
   record it for the write-up. Never after an independent review has read the work.
 - Needs implementation or judgement: send it back to the same session with the
-  `correction-command` and `correction-prompt` blocks, at most five exact items,
-  and in a sensitive area only for blocking findings from an independent review. More
-  than that, or reasoning needed: a new brief.
+  `correction-command` and `correction-prompt` blocks, if rulebook section 8 allows a
+  correction here. If it does not: a new brief.
 - Then review again from step 3, including a new verify run: your own fixes change
   the content id too.
 

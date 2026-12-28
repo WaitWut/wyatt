@@ -31,7 +31,8 @@ Nothing here has been run end to end. What should carry over, and what to watch:
 
 Claude Code sessions in the cloud can read and review, but cannot start Codex,
 because Codex runs on your own computer. Wyatt says so at the start of the session
-and does not try to work around it.
+and does not try to work around it. For an app that is not set up yet, it can read the
+code and prepare what setup needs, without changing anything.
 
 Claude Projects (beta) works the same way:
 

@@ -87,6 +87,16 @@ actual diff of what Wyatt would change, as a diff and not a description, and ask
 before writing it. A yes to the list in "What to ask the owner" approves
 that list, not a change to an existing file nobody has seen.
 
+### On a computer that is not Windows
+
+Wyatt builds only on the owner's Windows computer. Anywhere else, including a cloud
+session, do not install anything, write or change a file, open a pull request or start
+an agent. Say so in one line, then offer a read-only look at the repository: what
+"What to fill in yourself" can answer from the code, and the list from "Replacing an
+older workflow" if there is one. Give the owner both in your reply, say what you could
+not check from here, and tell them to finish setup in a session on the Windows
+computer. That session checks both again against main before it uses them.
+
 ### First, check the tools
 
 Before asking anything, run the checks in section 3 (a shell, git, node,
@@ -114,6 +124,8 @@ before any change:
 - Files an older Wyatt copied in that the kit no longer uses, such as
   `scripts/wyatt/`. The skills run the scripts from the plugin. Offer to remove
   them.
+- Rules from an older workflow that setup left in place: follow "Replacing an older
+  workflow" below.
 
 Land the approved changes as one setup pull request, as in "Landing the setup".
 
@@ -150,7 +162,7 @@ From `${CLAUDE_PLUGIN_ROOT}/templates/`:
 |---|---|
 | `wyatt.settings.json` | `wyatt.settings.json`. Keep the shape and replace every value: the template describes an invented shop. Leave the owner's fields empty until they answer. |
 | `AGENTS.md` | `AGENTS.md` (existing: merge the hard rules in, ask the owner about each conflict) |
-| `CLAUDE.md` | `CLAUDE.md` (existing: add the import line and the Wyatt section at the top, and keep everything the owner wrote below it. Do not move or delete the owner's notes; if one belongs in `AGENTS.md`, propose that as its own diff) |
+| `CLAUDE.md` | `CLAUDE.md` (existing: add the import line and the Wyatt section at the top, and keep everything the owner wrote below it. Do not move or delete the owner's notes; if one belongs in `AGENTS.md`, propose that as its own diff. The one exception is an older workflow the owner agreed to replace: see "Replacing an older workflow") |
 | `claude-settings.json` | `.claude/settings.json` (existing: merge the two keys in). If the owner installed Wyatt from a folder on this computer at `project` scope, replace the `source` with `{ "source": "directory", "path": "<that folder>" }`, and tell the owner the path will be committed. At `local` or user scope, keep the GitHub source: a personal path in a committed file breaks the offer for everyone else. |
 
 Also:
@@ -266,6 +278,53 @@ unless the change adds a risky area or a company.
   run `check --agent claude --model <cheapest Claude model>`. If the owner leaves
   Anthropic off, skip this and tell them that work in a risky area will wait for them,
   because nothing independent can check it.
+
+### Replacing an older workflow
+
+Use this when the app already has written rules for how work is planned, built,
+reviewed, merged or tracked. Left in place beside Wyatt's, they give every later
+session two sets of rules. Ordinary notes are not a workflow: leave them alone.
+
+1. **Find every place that holds those rules.** Look at:
+   - in the repository: `CLAUDE.md` and `AGENTS.md` in every folder, `.claude/`
+     (skills, commands, agents, hooks and settings), `docs/`, `README.md`,
+     contributing guides, pull request and issue templates, and scripts that start an
+     agent or merge;
+   - outside it: the owner's personal skills and `CLAUDE.md` in `%USERPROFILE%/.claude`,
+     and any launcher or tool folder the rules point to. Read these, never change them;
+   - where you cannot look: Claude Project instructions and skills kept only in the
+     owner's Claude account. Ask the owner whether there are any, and to paste them.
+2. **Show the owner one list,** with three parts and a `file:line` for each entry:
+   - **Goes:** each old workflow rule or file, and the Wyatt rule that replaces it. If
+     nothing in Wyatt replaces it, say so: the owner may want to keep it.
+   - **Stays:** rules about the app itself, such as what it must never do or how its
+     data works, and where each will live. These are often mixed into the same
+     paragraph as a workflow rule. Unsure which one it is: it stays.
+   - **Clashes:** rules that contradict each other or Wyatt's. Ask about each one, with
+     a recommendation. This is the one place where setup may ask more than one question.
+
+   A stricter old rule, such as a merge only the owner may do, is a clash and never
+   just "goes". Settings such as `owner_only_merge_paths` can often keep it.
+3. **After a yes, make the change in the setup pull request.** Show the actual diff of
+   every file before writing it, as for any existing file. Remove only what was on the
+   list. Something found later goes back to the owner first. Fix links and scripts that
+   pointed at what was removed. Do not touch an old launcher or script while a run it
+   started is still open.
+4. **Keep history.** Old briefs, decisions and logs stay where they are, unchanged, even
+   where they describe the old workflow. Write one dated decision record that says Wyatt
+   replaced it, lists what was removed and what stayed, and holds the owner's answer to
+   each clash.
+5. **List the open branches and pull requests from the old workflow.** Do not change,
+   merge or close them. Wyatt cannot yet verify or independently review a branch it did
+   not build, so ask the owner how to finish each one once setup has merged.
+6. **Give the owner a short list of what only they can change,** such as personal skills
+   and Claude Project instructions: the name, where it is and what to do with it. A
+   personal skill may serve other apps too, so say which part is about this one. Ask
+   them to do it as soon as the setup pull request merges and before the first brief.
+
+Setup is finished only when one set of workflow rules is left. After the merge, search
+the places in step 1 again. Until the owner has done their list, say at the start of
+each session which old rules still load, and follow the Wyatt rulebook.
 
 ### Landing the setup
 

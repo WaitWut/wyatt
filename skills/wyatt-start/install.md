@@ -12,7 +12,9 @@ at the path in the `CLAUDE_CODE_EXECPATH` environment variable.
 ## 1. Check the tools
 
 Wyatt runs on Windows 10 or 11, on the owner's own computer. If this session is
-anywhere else, say so and stop.
+anywhere else, such as a Mac, Linux or a cloud session, do not install anything, write
+settings or start an agent. Offer the read-only look described in `SKILL.md`, next to
+this file, under "On a computer that is not Windows", then stop.
 
 Run each check. Change nothing yet.
 
