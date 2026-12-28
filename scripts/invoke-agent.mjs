@@ -78,7 +78,7 @@ import * as codex from "./agents/codex.mjs";
 import { agentEnv } from "./lib/agent-env.mjs";
 import { COMPANIES, LEAD_COMPANY, companyOf } from "./lib/companies.mjs";
 import { ensureDir, homePath, loadMachine, machineFile, readJson, writeJson, wyattHome } from "./lib/home.mjs";
-import { BUILT, branchBase, isClean, isHandMerged, leadCommit, namedCompanies, plainText, printable, rawChanges, recordedAuthors, sameWork, surveyAuthors, traceAuthors } from "./lib/lineage.mjs";
+import { brokenCommits, BUILT, branchBase, isClean, isHandMerged, leadCommit, namedCompanies, plainText, printable, rawChanges, recordedAuthors, sameWork, surveyAuthors, traceAuthors } from "./lib/lineage.mjs";
 import { MATERIAL_LIMIT, acceptedCommits, approvedLines, composeWork, describe, inputMaterial, inspect, judgeReading, largest, markPatch, mixedNotes, notAProposal, quoted, readShare, roundNotes, sortEntries, stillShown, unknownAuthorLine, workPrompt } from "./lib/material.mjs";
 import { Refusal } from "./lib/refusal.mjs";
 import { loadTrustedSettings, matchesAny } from "./lib/settings.mjs";
@@ -929,6 +929,9 @@ function earlierAuthors(ctx, start, given, tip, branch) {
   if (!carries && !gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", tip, start)) throw new Refusal("--earlier-tip must be a commit this build starts on or after: the old branch's latest commit, before you updated it from main.");
   if (gitOk(ctx.mainRoot, "merge-base", "--is-ancestor", tip, pinnedMain(ctx))) throw new Refusal("--earlier-tip is already on main, so there are no earlier commits to ask about.");
   tip = tip.toLowerCase();
+  // A new builder must not be handed what a compromised run left, whoever is named as author.
+  const broken = brokenCommits(ctx.mainRoot, reviewBase(ctx, tip).base, tip, records);
+  if (broken.length) throw new Refusal(`Commit ${broken[0]}${broken.length > 1 ? ` and ${broken.length - 1} more` : ""} up to --earlier-tip holds work from a run that broke out of its isolation. Don't build on it or carry it over: have the builder make that work again from a commit before it.`);
   if (!listed.length) {
     if (!carries) throw new Refusal("--earlier-tip needs --earlier-authors here: who wrote the commits this build starts on, as the owner stated it.");
     const { companies, stated } = authorsOf(ctx, tip, records);
@@ -1198,9 +1201,10 @@ const approvals = (ctx) => approvedLines(ctx.mainRoot, ctx.commit, decisionsFold
 const NEAR_LIMIT = 0.6;
 
 /** Name a wording edit of the lead's, for the write-up. That the owner approved it is the lead's word. */
-function sayWording({ commit, files, numbers }) {
+function sayWording({ commit, files, numbers, lines }) {
   say(`wording-only: ${commit} changes only wording, in ${files.map((file) => quoted(file)).join(", ")}. If the owner approved these exact words, as its message says, it needs no new review. The write-up lists it.`);
-  if (numbers.length) say(`check-with-owner: ${commit} also changes a number, or a word beside one, in ${numbers.map((file) => quoted(file)).join(", ")}. The owner must have given that exact fact.`);
+  for (const { file, at, was, now } of lines) say(`  ${quoted(file)} line ${at}: ${printable(was, 1000)} is now ${printable(now, 1000)}`);
+  if (numbers.length) say(`check-with-owner: ${commit} also changes a line with a number in it, in ${numbers.map((file) => quoted(file)).join(", ")}. The owner must have given that exact fact.`);
 }
 
 /**
@@ -1485,7 +1489,7 @@ async function fillSnapshot(ctx, snapshot, { commit, prompt, given, inputBytes, 
     const only = ["--", `:(top,literal)${entry.file}`, ...sorted.entries.filter((e) => e.file.startsWith(`${entry.file}/`)).map((e) => `:(top,exclude,literal)${e.file}`)];
     if (!covered.has(entry.file)) diff = Buffer.concat([diff, changesIn(["--binary"], ...only)]);
     const at = `${String(patches.length + 1).padStart(3, "0")}.patch`;
-    const { bytes, codes, size } = markPatch(changesIn([], ...only), tag);
+    const { bytes, codes, size } = markPatch(changesIn(entry.unreadable || entry.submodule ? [] : ["--text"], ...only), tag);
     writeFileSync(path.join(changesDir, at), bytes);
     patches.push({ file: entry.file, at, codes, size, says: "" });
   }
@@ -1501,7 +1505,7 @@ async function fillSnapshot(ctx, snapshot, { commit, prompt, given, inputBytes, 
   const name = "builder-diff.patch";
   writeFileSync(path.join(reviewDir, name), diff);
   inputs.push({ name, sha256: sha256(diff), from: range.base, to: commit });
-  lines.push(`input: .wyatt-review/${name}`);
+  lines.push(`input: .wyatt-review/changes, one file for each change, and .wyatt-review/${name}`);
   const added = [
     ...(patches.length ? [`- The change is also split by file, under .wyatt-review/changes, and builder-diff.patch holds the same change in one piece. Open every one of these and read all of it, one file per command, and 200 lines or 12,000 characters at a time where it is long. Never print several together: longer output reaches you cut short in the middle, without a word. The log of this session shows how much of each was printed, and a review that skips one, or most of one, does not count. Marks like <<${tag} reading code N: ...>> are the launcher's and belong to no file:`, ...patches.map((patch) => `    ${patch.at} ${quoted(patch.file)}${patch.says}`)] : []),
     ...(leftOut.length ? ["- NOT SHOWN: the owner agreed to leave out what cannot be read as text in these changed files, so the diff does not list them. Do not guess what is in them. Name each one in your reply as something you could not judge. Where one version can be read, review that version in full:", ...leftOut.map((entry) => `    ${describe(entry)}${entry.old_at ? `, at ${entry.old_at}` : ""}`)] : []),
@@ -1559,7 +1563,7 @@ async function examineWork(ctx, opts, commit, attempt) {
   }
   work.sorted = await attempt(() => sortEntries(inspect(ctx.mainRoot, work.range.base, commit), { branch: run.branch, approved: approvals(ctx) }));
   // A full review of a later build on the same branch is a further round of the same work.
-  work.round = 1 + Math.max(0, ...projectRecords(ctx).filter((r) => r.role === "red-team" && !r.part_of && r.branch === run.branch && r.commit !== commit && ["completed", "partial"].includes(r.outcome)).map((r) => r.round ?? 1));
+  work.round = 1 + Math.max(0, ...projectRecords(ctx).filter((r) => r.role === "red-team" && !r.part_of && r.branch === run.branch && r.commit !== commit && r.brief === run.brief?.path && ["completed", "partial"].includes(r.outcome)).map((r) => r.round ?? 1));
   if (work.round > 2 && opts["after-review"] === undefined) say(`round: ${work.round}. The rulebook allows two rounds. A further one needs the owner's yes first.`);
   if (opts["after-review"] !== undefined) work.earlier = await attempt(() => earlierRound(ctx, opts["after-review"], work));
   return work;
@@ -1681,7 +1685,11 @@ async function cmdReview(opts) {
   const entries = work && !work.survey ? null : await attempt(() => reviewersFor(ctx.settings, role, work && { authors: work.authors, unknown: work.unknown }));
   // A dry run still looks at each reviewer the settings name when the two can't be a pair.
   const looked = entries ?? (dry && work?.survey ? redTeams(ctx.settings) : []);
-  if (work && !entries) work.paired = true;
+  if (work && !entries) {
+    work.paired = Boolean(work.survey);
+    // Nothing says what a second round would compare without knowing who reviews.
+    work.earlier = null;
+  }
   if (work && entries) {
     work.paired = entries.length === 2;
     if (work.paired && work.sorted) {
@@ -1711,6 +1719,7 @@ async function cmdReview(opts) {
     builder_run: work?.run.id ?? null,
     lineage: work?.lineage ?? null,
     branch: work?.branch ?? null,
+    brief: work?.run.brief?.path ?? null,
     after_review: work?.earlier ? opts["after-review"] : null,
     reviews: work ? "finished work" : "a proposal",
     authors: work?.authors ?? null,

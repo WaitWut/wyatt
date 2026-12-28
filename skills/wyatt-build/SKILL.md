@@ -164,7 +164,8 @@ Mark each finding **blocking** or **note**.
   rulebook section 8 allows it. Show the owner the old and new words side by side and get
   their yes to exactly those, commit the edit on its own after the builder's work is
   committed, with a line `Owner-approved-wording: <date of the yes>` in its message, and run
-  verify. It must print `wording-only:` for that commit. If it does not, undo the commit and
+  verify. It must print `wording-only:` for that commit, and the lines under it must be the
+  words the owner saw. If it does not, undo the commit and
   send the change to the builder. Never add that line without the yes.
   Make these edits last. If the builder has to correct something afterwards, take the
   wording commit off first, note its id, let the builder correct its own work and commit

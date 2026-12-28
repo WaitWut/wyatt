@@ -1073,7 +1073,16 @@ test("every commit since main is accounted for (fails if foreign work, a merge w
   commitAll(dir);
   assert.deepEqual(survey([build]), []);
   assert.equal(survey([build, broke({ "docs/decisions/said.md": entry("docs/decisions/said.md") })])[0]?.never, true, "a note such a run wrote passed as the lead's");
+  const noted = broke({ "docs/decisions/said.md": entry("docs/decisions/said.md") });
+  assert.equal(survey([build, noted, { id: "s1", role: "build", start_commit: git(dir, "rev-parse", "HEAD"), earlier_tip: git(dir, "rev-parse", "HEAD"), earlier_authors: ["openai"] }])[0]?.never, true, "the owner's word on the authors hid it");
+  // Nor beside a sound build's own files, which match with the note left out.
+  git(dir, "reset", "-q", "--soft", start);
+  commitAll(dir);
+  assert.deepEqual(survey([build]), []);
+  assert.equal(survey([build, noted])[0]?.never, true, "a note such a run wrote passed beside a sound build");
   git(dir, "reset", "-q", "--hard", one);
+  // A sound build's own work stays sound when a later correction broke out and was dropped.
+  assert.deepEqual(survey([build, { ...build, id: "x2", role: "correct", branch: "wyatt/trace", outcome: "isolation-failed", content_tree: undefined, changes: undefined }]), []);
   const correction = { ...build, id: "c1", role: "correct" };
   assert.deepEqual(trace([{ ...correction, edited_between_runs: false }]).companies, ["openai"]);
   assert.match(trace([{ ...correction, edited_between_runs: true }]).unexplained.why, /between its runs/);
@@ -1329,6 +1338,7 @@ test("work nobody can account for is reviewed only with the owner's word on thos
   assert.equal(review.stdout.match(/^wyatt-run: /gm).length, 1);
   assert.match(review.stdout, /^merge: needs the owner's own yes/m);
   const record = recordOf(p, review.stdout);
+  assert.equal(record.brief, BRIEF);
   assert.deepEqual([record.outcome, record.company, record.parts.length, record.accepted_commits.length], ["completed", ["anthropic", "openai"], 2, 2]);
   assert.deepEqual(record.mixed_files, ["second.mjs", "slipped.mjs"]);
   const prompts = p.calls().slice(before).filter((call) => call.prompt).map((call) => call.prompt);
@@ -1348,6 +1358,12 @@ test("work nobody can account for is reviewed only with the owner's word on thos
   alone.accept();
   assert.match(alone.redTeam().stderr, /needs two reviews, from two different companies/);
   assert.match(alone.redTeam({}, ["--dry-run"]).stdout, /^reviewer: claude, claude-other \(anthropic\), named in the settings$/m, "a pair that can't be hid its reviewers");
+  const both = p.redTeam({}, ["--dry-run", "--after-review", record.id]);
+  assert.match(both.stdout, /^dry-run-result: ready$/m);
+  // A dry run says what is wrong, whatever is wrong: a branch with no history in common with main.
+  git(alone.project.main, "push", "-q", "-f", "origin", `${git(alone.project.main, "commit-tree", "-m", "other", "HEAD^{tree}")}:refs/heads/main`);
+  git(alone.project.main, "fetch", "-q");
+  assert.match(alone.redTeam({}, ["--dry-run"]).stdout, /^dry-run-result: blocked$/m, "a dry run broke instead of listing the problem");
 });
 
 test("two reviews count only together (fails if one finished half, or one that skipped a file, passes)", { skip: !windows && "the self-check is Windows only" }, (t) => {
@@ -1458,15 +1474,12 @@ test("nobody's word clears work from a run that broke its isolation, or a merge 
   assert.match(p.redTeam().stderr, new RegExp(`${partly} cannot be reviewed.*broke out of its isolation`));
   // So it is when the owner said who wrote the branch up to there.
   const follow = p.launch(p.work.dir, ["run", "--worktree", p.work.dir, "--start", partly, "--brief", BRIEF, "--tier", "default", "--earlier-tip", partly, "--earlier-authors", "openai,anthropic", "--prompt-file", p.prompt]);
-  assert.equal(follow.status, 0, follow.out);
-  assert.equal(p.launch(p.work.dir, ["verify", "--run", runId(follow.stdout)]).status, 0);
-  const stated = p.launch(p.project.main, ["review", "--role", "red-team", "--builder-run", runId(follow.stdout), "--commit", "wyatt/sensitive", "--prompt-file", p.prompt]);
-  assert.match(stated.stderr, new RegExp(`${partly} cannot be reviewed.*broke out of its isolation`), "the owner's word on the authors cleared a broken run's work");
-  for (const id of readdirSync(path.join(p.home, "runs"))) {
-    const file = path.join(p.home, "runs", id, "record.json");
-    const record = JSON.parse(readFileSync(file, "utf8"));
-    if (record.earlier_tip) writeFileSync(file, JSON.stringify({ ...record, earlier_tip: null, earlier_authors: null }));
-  }
+  assert.equal(follow.status, 2, follow.out);
+  assert.match(follow.stderr, new RegExp(`Commit ${partly} up to --earlier-tip holds work from a run that broke out`), "the owner's word on the authors cleared a broken run's work");
+  // Nor may a fresh build on main be handed it to carry over.
+  const fresh = p.tree("carried");
+  const carry = p.launch(fresh.dir, ["run", "--worktree", fresh.dir, "--start", fresh.start, "--brief", BRIEF, "--tier", "default", "--earlier-tip", partly, "--earlier-authors", "openai,anthropic", "--prompt-file", p.prompt]);
+  assert.match(carry.stderr, /up to --earlier-tip holds work from a run that broke out/);
 
   git(p.work.dir, "reset", "-q", "--hard", `${bad}^`);
   const side = p.tree("side");
@@ -1507,13 +1520,14 @@ test("the lead may reword listed page copy without becoming an author, and nothi
     assert.equal(verify.status, 0, verify.out);
     return { commit, verify, review: p.redTeam() };
   };
-  const words = "# Good to see you\n\nToday you pay {amount}.\n";
+  const words = "# Welcome in\n\nPay {amount} right away.\n";
   const ok = edit({ "content/home.md": words });
+  assert.match(ok.verify.stdout, /^ {2}"content\/home\.md" line 3: "Pay \{amount\} today\." is now "Pay \{amount\} right away\."$/m, "the owner can't compare the words");
   assert.match(ok.verify.stdout, new RegExp(`^wording-only: ${ok.commit} changes only wording, in "content/home\\.md"`, "m"));
   assert.doesNotMatch(ok.verify.stdout, /^(?:needs-two-reviews|check-with-owner): /m);
   assert.equal(ok.review.status, 0, ok.review.out);
   assert.match(ok.review.stdout, /^authors: openai$/m);
-  assert.match(edit({ "content/home.md": "# Welcome in\n\nPay {amount} in 3 days.\n" }).verify.stdout, /^check-with-owner: .* a number, or a word beside one, in "content\/home\.md"/m);
+  assert.match(edit({ "content/home.md": "# Welcome in\n\nPay {amount} in 3 days.\n" }).verify.stdout, /^check-with-owner: .* a line with a number in it, in "content\/home\.md"/m);
   for (const [changes, why, message] of [
     [{ "content/home.md": words, "other.mjs": "x\n" }, /not what a recorded builder run left/],
     [{ "content/home.md": words, "docs/decisions/2026-01-09-x.md": "A note.\n" }, /not what a recorded builder run left/],
@@ -1536,7 +1550,7 @@ test("an app whose owner listed no page copy, or listed what only they may merge
   // Without the setting, or with nothing in it, a reworded line is the lead's own work.
   for (const list of [undefined, []]) {
     const plain = sensitiveProject(t, { settings: { ...COPY, lead_copy_paths: list }, files: COPY_FILES });
-    writeFileSync(path.join(plain.work.dir, "content/home.md"), "# Good to see you\n\nToday you pay {amount}.\n");
+    writeFileSync(path.join(plain.work.dir, "content/home.md"), "# Welcome in\n\nPay {amount} right away.\n");
     commitAll(plain.work.dir, APPROVED);
     assert.equal(plain.launch(plain.work.dir, ["verify", "--run", plain.buildId]).status, 0);
     assert.match(plain.redTeam().stderr, /not what a recorded builder run left/);
@@ -1613,6 +1627,9 @@ test("a file that replaced a folder is shown without what the owner left out of 
   const gone = git(dir, "rev-parse", "HEAD:assets/names.txt");
   rmSync(path.join(dir, "assets"), { recursive: true });
   writeFileSync(path.join(dir, "assets"), "now a file\n");
+  // Told by the project not to show this one as text, git would only say that it differs.
+  writeFileSync(path.join(p.project.main, ".git", "info", "attributes"), "*.mjs -diff\n");
+  writeFileSync(path.join(dir, "quiet.mjs"), "export const quiet = 1;\n");
   const tip = commitAll(dir, "older");
   decide(p, "docs/decisions/2026-01-02-a.md", `WYATT-NOT-SHOWN: branch "wyatt/folder" deleted "assets/names.txt" 100644->000000 ${gone}->${"0".repeat(40)}\n`);
   const run = p.launch(dir, ["run", "--worktree", dir, "--start", tip, "--brief", BRIEF, "--tier", "default", "--earlier-tip", tip, "--earlier-authors", "anthropic", "--prompt-file", p.prompt]);
@@ -1622,5 +1639,6 @@ test("a file that replaced a folder is shown without what the owner left out of 
   const review = path.join(recordOf(p, red.stdout).snapshot, ".wyatt-review");
   const all = [path.join(review, "builder-diff.patch"), ...readdirSync(path.join(review, "changes")).map((name) => path.join(review, "changes", name))].map((file) => readFileSync(file, "latin1")).join("\n");
   assert.match(all, /now a file/);
+  assert.match(all, /^\+export const quiet = 1;$/m, "the reviewer was only told that a readable file differs");
   assert.doesNotMatch(all, /secret/);
 });

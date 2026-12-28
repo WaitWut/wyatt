@@ -286,13 +286,15 @@ work that gets an independent review, such as `content/pages/home.md`. It suits 
 keeps its page copy in files of its own. These edits still go through the pull request, and
 each needs your yes to the exact words first (rulebook section 8).
 
-The launcher checks each such commit. Only plain words in the page's prose may differ. The
-lines, the settings at the top, placeholders, links, markup, tables, code and names with a
-symbol in them must be the same, in the same order. A line that reads as legal, privacy or
-consent wording is refused. A commit that passes is printed as `wording-only:` and needs no
-new review. A changed number, or a word beside one, is allowed but pointed out, because it is
-a fact you must have given. Anything else counts as the lead writing code, and some honest
-edits are refused too, such as a sentence wrapped over more lines. Those go to the builder.
+The launcher checks each such commit. On each changed line, one run of plain words and numbers
+may differ, and every other character must be the same. Settings at the top of the page,
+headings, links, placeholders, markup, tables, quotations, tick boxes and code can't change,
+and a page with template code in it can't be edited this way at all. A line that reads as
+legal, privacy, payment or consent wording is refused. A commit that passes is printed as
+`wording-only:`, with each line as it was and as it is, and needs no new review. A changed
+line with a number in it is pointed out, because the number is a fact you must have given.
+Anything else counts as the lead writing code. Some honest edits are refused too, such as a
+new heading, or a sentence wrapped over more lines. Those go to the builder.
 
 Only `.md` files count, and never a test or a file whose name says it holds legal or privacy
 wording. A page that `read_only_paths` or `owner_only_merge_paths` also covers is not

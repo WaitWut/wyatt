@@ -205,6 +205,10 @@ test("the log shows how much of each patch was printed, by marks of its own (fai
   const short = { file: "d", ...mark("diff --git a/d b/d\n@@ -1 +1 @@\n-a\n+b\n") };
   assert.equal(short.codes.length, 1);
   assert.equal(readShare([short], [short.bytes.toString("utf8").split("\n").slice(0, 3).join("\n")])[0].share, 0, "a patch's first lines counted as its change");
+  // The end of a patch says nothing about its start.
+  const hunks = mark(`${"x".repeat(100)}\n${Array.from({ length: 40 }, (_, i) => `+const v${i} = ${i};${" ".repeat(15)}`).join("\n")}\n`);
+  const tail = (n) => readShare([{ file: "e", ...hunks }], [hunks.bytes.toString("utf8").split("\n").slice(-n).join("\n")])[0].share;
+  assert.ok(tail(3) < 0.5 && tail(12) < 1, `the last lines of a short patch passed for all of it: ${tail(3)}, ${tail(12)}`);
   const judge = (...files) => {
     const { skipped, cut, little } = judgeReading(files.map(([size, printed, share = printed], i) => ({ file: i, size, printed, share })));
     return [skipped.length, cut, little.length];
@@ -220,18 +224,23 @@ test("the log shows how much of each patch was printed, by marks of its own (fai
 
 test("a wording edit changes plain words in a page's prose and nothing else (fails if a setting, a placeholder, a link, code, a price or legal wording can change under that name)", () => {
   const say = (before, after) => `${JSON.stringify(before)} to ${JSON.stringify(after)}`;
-  const same = (before, after, numbers = false) => assert.deepEqual(compareWording(before, after), { numbers }, say(before, after));
+  const same = (before, after, numbers = false) => assert.deepEqual([compareWording(before, after).why, compareWording(before, after).numbers], [undefined, numbers], say(before, after));
   const more = (before, after, why = /./) => assert.match(compareWording(before, after).why ?? "", why, `${say(before, after)} passed as wording`);
-  same("# Welcome in\n\nCome and visit us.\n", "# Good to see you\n\nCome by any time, we're friendly.\n");
-  same("Pay {amount} today, %s.\n", "Today you pay {amount}, dear %s.\n");
-  same("- See [our **hours**](/visit) first.\n", "- Look at [the **times**](/visit) before you come.\n");
+  same("# Welcome in\n\nCome and visit us.\n", "# Welcome in\n\nCome by any time, we're friendly.\n");
+  same("Pay {amount} today, %s.\n", "Pay {amount} right now, %s.\n");
+  same("{{name}} has arrived.\n", "{{name}} has landed.\n");
+  same("- See [our **hours**](/visit) first.\n", "- Look at [our **hours**](/visit) first.\n");
+  same("- See [our hours](/visit) first.\n", "- See [our hours](/visit) before you come.\n");
+  same("**Hello all** old friends\n", "**Hello all** dear friends\n");
+  assert.deepEqual(compareWording("a\nold words\n", "a\nnew words\n").lines, [{ at: 2, was: "old words", now: "new words" }]);
   same("---\ntitle: Welcome\n---\n\nold words\n", "---\ntitle: Welcome\n---\n\nnew words\n");
   same("line\r\nold words\r\n", "line\r\nnew words\r\n");
   same("Hi.\n\nNote: Come by today\n", "Hi.\n\nTip: Come by today\n");
-  same("Look at https://a.example/x\n", "Please look at https://a.example/x.\n");
+  same("Look at https://a.example/x\n", "Please look at https://a.example/x\n");
   same("<div>\n\nold words\n\n</div>\n", "<div>\n\nnew words\n\n</div>\n");
   same("Caf\u00e9 is open \u2013 come in\n", "The caf\u00e9 is open \u2013 step inside\n");
-  same("Open 9 to 5 in May, most days.\n", "Open 9 to 5 in May, nearly every day.\n");
+  same("$20 per month\n", "$30 per month\n", true);
+  same("Open 9 to 5 in May, most days.\n", "Open 9 to 5 in May, nearly every day.\n", true);
   // A number may change, with a word about it, and so may what stands beside it.
   for (const [before, after] of [
     ["Pay $25 to start.\n", "Pay $30 to start.\n"],
@@ -276,7 +285,7 @@ test("a wording edit changes plain words in a page's prose and nothing else (fai
     ["<a\n  title=\"a\"\n  href=\"/catalog\">x</a>\n", "<a\n  title=\"a\"\n  href=\"/checkout\">x</a>\n", /still open/],
     ["<script>\n\ntrack it now\n</script>\n", "<script>\n\nstop it now\n</script>\n", /still open/],
     ["<!--\nold words\n-->\n", "<!--\nnew words\n-->\n", /still open/],
-    ["{% if\nold words\n%}\n", "{% if\nnew words\n%}\n", /still open/],
+    ["{% if\nold words\n%}\n", "{% if\nnew words\n%}\n", /template code/],
     // Code.
     ["Run `npm test` now\n", "Run `npm start` now\n"],
     ["```\nold words\n```\n", "```\nnew words\n```\n", /code/],
@@ -292,11 +301,30 @@ test("a wording edit changes plain words in a page's prose and nothing else (fai
     ["Some words\n", "Some **words**\n"],
     ["Some words\n", "Some words  \n"],
     ["Some words\n", "\n"],
-    ["Some words\n---\n", "Some words\n===\n", /underline/],
+    ["Some words\n---\n", "Some words\n===\n", /heading|underline/],
     ["::: tip here\n", "::: warning here\n", /directive/],
-    ["| old | words |\n", "| new | words |\n", /table/],
+    ["| old | words |\n", "| new | words |\n", /directive/],
     ["Some words\n", "Some \u200bwords\n", /invisible/],
     ["Some words\r\n", "Some words\n"],
+    ["\ufeff---\ndraft: true\n---\n", "\ufeff---\ndraft: false\n---\n", /settings at the top/],
+    ["---yaml\ndraft: true\n---\n", "---yaml\ndraft: false\n---\n", /settings at the top/],
+    ["\ufeffold words\n", "new words\n", /invisible/],
+    ["[Buy](\n  checkout\n)\n", "[Buy](\n  preview\n)\n", /inside of a link/],
+    ["Hi\n\n[go]:\n  checkout\n", "Hi\n\n[go]:\n  preview\n", /inside of a link/],
+    ["[Buy](shop(sale)old)\n", "[Buy](shop(sale)new)\n"],
+    ["[Buy](shop (sale) old )\n", "[Buy](shop (sale) new )\n", /inside of a link/],
+    ["Offer ~~$99~~ $29\n", "Offer $99 ~~$29~~\n"],
+    [">     npm run build\n", ">     npm run deploy\n", /quotation/],
+    ["Use `one\nrun build\ntwo` now\n", "Use `one\nrun deploy\ntwo` now\n", /inside of a link, code/],
+    ["{% highlight bash %}\nnpm run build\n{% endhighlight %}\n", "{% highlight bash %}\nnpm run deploy\n{% endhighlight %}\n", /template code/],
+    ["<%\nreturn false\n%>\n", "<%\nreturn true\n%>\n", /template code/],
+    ["Welcome, __name__!\n", "Welcome, __email__!\n"],
+    ["Hi\n\n- [ ] Email me often\n", "Hi\n\n- [ ] Email me rarely\n", /tick box/],
+    ["Terms of sale\n---\n\nold words\n", "Terms of sale\n---\n\nnew words\n", /legal/],
+    ["We never sell your email address.\n", "We also sell your email address.\n", /legal/],
+    ["# Pricing\n", "# Rates\n", /heading/],
+    ["Pricing\n===\n", "Rates\n===\n", /heading/],
+    ["Field | Value\n--- | ---\nMode | Test\n", "Field | Value\n--- | ---\nMode | Live\n", /table/],
     // What somebody can be held to.
     ["I do not agree to it\n", "I agree to it\n", /legal, privacy or consent/],
     ["We share your personal data\n", "We never share your personal data\n", /legal/],

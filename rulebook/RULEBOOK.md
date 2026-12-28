@@ -583,8 +583,8 @@ run what it did not run.
 - **Wording is the one thing the lead may change in any work,** before or after an
   independent review, in the Markdown pages the owner listed in `lead_copy_paths`. All of
   these must hold:
-  - only plain words in the page's prose change: no settings, placeholders, links, markup,
-    tables or code, and no price, number or other fact unless the owner gave that exact fact;
+  - only plain words in the page's prose change: no settings, headings, placeholders, links,
+    markup, tables or code, and no price, number or other fact unless the owner gave that exact fact;
   - the owner approved the exact words, old and new shown side by side. Asking for a change
     is not approving words they have not seen;
   - the builder's turn has ended, and the edit is a commit of its own, with nothing else in
@@ -593,7 +593,7 @@ run what it did not run.
     check passes;
   - the write-up lists the edit and says the lead made it.
 
-  It never covers legal, privacy or consent wording, wherever it stands, a test, or a path
+  It never covers legal, privacy, payment or consent wording, wherever it stands, a test, or a path
   that is read-only or only the owner may merge. If a test holds the old words, the change
   goes to the builder. So does every edit the launcher does not print as `wording-only:`.
   It is strict on purpose, and it can't tell whether the new words are true: the owner can.

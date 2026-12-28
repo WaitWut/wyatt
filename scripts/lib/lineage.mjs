@@ -123,34 +123,50 @@ const authorsIn = (r) => [r.company, ...(r.carried_authors ?? [])];
 /** Runs that carry the owner's word on who wrote everything up to and including this commit. */
 const statedAt = (commit, records) => records.filter((r) => r.role === "build" && r.earlier_tip === commit && Array.isArray(r.earlier_authors));
 
+/** What a change made of a file. A deletion counts by what was deleted: the result says nothing. */
+const versionOf = (file, change) => {
+  const [, blob, , oldBlob = ""] = change.split(" ");
+  return `${/^0+$/.test(blob) ? `removed ${oldBlob}` : blob} ${file}`;
+};
+
 /**
  * What runs that broke their isolation left behind: whole trees, each file's version, each
  * file they deleted, and the runs whose files could not be measured at all. What a clean
  * run also did to the same path is not theirs alone.
  */
 function brokenWork(records) {
-  const wrote = (r) => Object.entries(r.changes ?? {}).map(([file, change]) => `${change.split(" ")[1]} ${file}`);
+  const wrote = (r) => Object.entries(r.changes ?? {}).map(([file, change]) => versionOf(file, change));
   const builds = records.filter((r) => ["build", "correct"].includes(r.role));
   const broken = builds.filter((r) => r.outcome === "isolation-failed");
   const files = new Set(broken.flatMap(wrote));
-  if (files.size) for (const r of builds) if (BUILT.includes(r.outcome) && isClean(r)) wrote(r).forEach((key) => files.delete(key));
-  return { trees: new Set(broken.map((r) => r.content_tree).filter(Boolean)), files, unmeasured: broken.filter((r) => !r.content_tree && r.branch && r.start_commit) };
+  const trees = new Set(broken.map((r) => r.content_tree).filter(Boolean));
+  for (const r of builds) {
+    if (!BUILT.includes(r.outcome) || !isClean(r)) continue;
+    wrote(r).forEach((key) => files.delete(key));
+    trees.delete(r.content_tree);
+  }
+  return { trees, files, unmeasured: broken.filter((r) => !r.content_tree && r.branch && r.start_commit) };
 }
 
 /**
  * Whether a commit holds anything such a run left, all of it or one file. Nobody can
  * accept that work: it has to be made again.
  */
-function brokeIsolation(repo, commit, parent, records) {
+function brokeIsolation(repo, commit, parent, records, { built = false } = {}) {
   const { trees, files, unmeasured } = brokenWork(records);
   // Nothing says what such a run left. So whatever its branch gained after it counts as its
   // work, until a new build has started there, which takes a clean worktree.
   const since = (r) => records.some((b) => b.role === "build" && b.branch === r.branch && b.created > r.created && isAncestor(repo, b.start_commit, parent));
-  if (parent && unmeasured.some((r) => isAncestor(repo, r.start_commit, parent) && isAncestor(repo, commit, `refs/heads/${r.branch}`) && !since(r))) return true;
+  if (!built && parent && unmeasured.some((r) => isAncestor(repo, r.start_commit, parent) && isAncestor(repo, commit, `refs/heads/${r.branch}`) && !since(r))) return true;
   if (!trees.size && !files.size) return false;
   const tree = treeOf(repo, commit);
-  if (trees.has(tree) && !(parent && treeOf(repo, parent) === tree)) return true;
-  return Boolean(parent) && Object.entries(changesBetween(repo, parent, commit)).some(([file, change]) => files.has(`${change.split(" ")[1]} ${file}`));
+  if (!built && trees.has(tree) && !(parent && treeOf(repo, parent) === tree)) return true;
+  return Boolean(parent) && Object.entries(changesBetween(repo, parent, commit)).some(([file, change]) => files.has(versionOf(file, change)));
+}
+
+/** Every commit between `base` and `tip`, merged ones included, that holds work of such a run. */
+export function brokenCommits(repo, base, tip, records) {
+  return git(repo, "rev-list", "--parents", `${base}..${tip}`).trim().split("\n").filter(Boolean).map((line) => line.split(" ")).filter(([commit, first]) => brokeIsolation(repo, commit, first, records)).map(([commit]) => commit);
 }
 
 const BROKEN = "it holds work from a run that broke out of its isolation";
@@ -162,9 +178,9 @@ const BROKEN = "it holds work from a run that broke out of its isolation";
  */
 function explain(repo, commit, scope) {
   const found = explainOnce(repo, commit, scope);
-  // What a sound run left, and what git merged by itself, came from there. A note or a
-  // wording edit did not: a compromised run can have written those words.
-  if ((!found.why && (found.built || found.merged)) || !brokeIsolation(repo, commit, found.parent, scope.records)) return found;
+  // What git merged by itself came from there. Notes and wording did not, even beside what a
+  // sound run left: a compromised run can have written those words.
+  if ((!found.why && found.merged) || !brokeIsolation(repo, commit, found.parent, scope.records, { built: !found.why && found.built })) return found;
   return { parent: found.parent, never: true, why: BROKEN };
 }
 
@@ -184,6 +200,7 @@ function wordingOnly(repo, commit, changes, { copyPaths = [], protectedPaths = [
   const rest = Object.entries(changes);
   if (!rest.length || !rest.every(([file]) => matchesAny(file, copyPaths))) return null;
   const numbers = [];
+  const lines = [];
   for (const [file, change] of rest) {
     const [mode, blob, oldMode, oldBlob] = change.split(" ");
     const no = (why) => ({ why: `it is meant as a wording edit, but in ${printable(file)} ${why}` });
@@ -193,12 +210,13 @@ function wordingOnly(repo, commit, changes, { copyPaths = [], protectedPaths = [
     if (mode !== "100644" || oldMode !== "100644") return no("the file is added, removed or changes its type");
     if (!isText(change)) return no("the text is not UTF-8");
     const text = (id) => git(repo, "cat-file", "blob", id);
-    const { why, numbers: moved } = compareWording(text(oldBlob), text(blob));
+    const { why, numbers: moved, lines: changed } = compareWording(text(oldBlob), text(blob));
     if (why) return no(why);
     if (moved) numbers.push(file);
+    lines.push(...changed.map((line) => ({ file, ...line })));
   }
   if (!APPROVED.test(git(repo, "log", "-1", "--format=%B", commit).replaceAll("\r", ""))) return { why: "it changes only wording, but its message has no line `Owner-approved-wording: <date>`, so nothing says the owner approved these words" };
-  return { files: rest.map(([file]) => file), numbers };
+  return { files: rest.map(([file]) => file), numbers, lines };
 }
 
 function explainOnce(repo, commit, { main, records, leadPaths, copyPaths, protectedPaths }) {
@@ -298,10 +316,7 @@ export function surveyAuthors(repo, tip, { base, builder, ...scope }) {
     if (why) unexplained.push({ commit, why, ...(never ? { never } : {}) });
     // The owner's word says who wrote the older commits. It clears nothing else about them.
     if (earlier) {
-      for (const line of git(repo, "rev-list", "--parents", `${base}..${commit}`).trim().split("\n").filter(Boolean)) {
-        const [older, first] = line.split(" ");
-        if (brokeIsolation(repo, older, first, scope.records)) unexplained.push({ commit: older, why: BROKEN, never: true });
-      }
+      for (const older of brokenCommits(repo, base, commit, scope.records)) unexplained.push({ commit: older, why: BROKEN, never: true });
     }
     if (!why && wrote.every((company) => company === builder)) continue;
     const from = earlier ? base : parent;

@@ -374,7 +374,7 @@ function addCodes(text, tag, { from, to, every = CODE_EVERY }) {
   const spots = from === null ? [] : [from];
   for (let at = (from ?? 0) + every; at < to - every / 4; at += every) {
     const newline = text.indexOf("\n", at);
-    if (newline !== -1 && newline - at < 2000 && newline + 1 < to) spots.push(newline + 1);
+    if (newline !== -1 && newline - at < Math.min(2000, every / 2) && newline + 1 < to) spots.push(newline + 1);
     // Never between the two halves of one character.
     else spots.push(/[\udc00-\udfff]/.test(text[at]) ? at + 1 : at);
   }
@@ -573,6 +573,8 @@ export function mixedNotes(files, again = false) {
 // How far apart the marks are in one file's patch, and how much of one command's output is
 // counted from each end: a session shows its model the two ends of a long output, not all of it.
 const MARK_EVERY = 4_000;
+// Closer together in a short patch, so that its last lines alone don't pass for all of it.
+const MARK_SHORT = 500;
 // Codex was seen to pass on at least the first 18,000 and the last 17,500 characters.
 const SEEN_OF_OUTPUT = 17_500;
 
@@ -583,7 +585,7 @@ export function markPatch(patch, tag) {
   const plain = text ?? patch.toString("latin1");
   // None at the start: a mark counts for the text before it, and a patch opens with names, not
   // with a change. The last one stands after the last line.
-  const { text: marked, codes } = addCodes(plain, tag, { from: null, to: plain.length, every: MARK_EVERY });
+  const { text: marked, codes } = addCodes(plain, tag, { from: null, to: plain.length, every: Math.max(MARK_SHORT, Math.min(MARK_EVERY, Math.floor(plain.length / 8))) });
   return { bytes: Buffer.from(marked, text === null ? "latin1" : "utf8"), codes, size: plain.length };
 }
 
