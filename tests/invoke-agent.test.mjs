@@ -1307,6 +1307,7 @@ test("work nobody can account for is reviewed only with the owner's word on thos
   assert.equal(review.status, 0, review.out);
   assert.match(review.stdout, /^authors: openai, unknown for part of it$/m);
   assert.equal(review.stdout.match(/^outcome: /gm).length, 1, "a half's outcome can be read as the review's");
+  assert.doesNotMatch(review.stdout, /outcome: one-of-two/, "a half that finished well reads like a failure");
   assert.equal(review.stdout.match(/^wyatt-run: /gm).length, 1);
   assert.match(review.stdout, /^merge: needs the owner's own yes/m);
   const record = recordOf(p, review.stdout);

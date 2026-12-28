@@ -786,7 +786,7 @@ async function session(record, agent, { cwd, prompt, adapterRole, env, codes = n
   } catch {
     // A file the agent left open; the folder is private and harmless to keep.
   }
-  tell(`outcome: ${record.outcome}`);
+  tell(record.part_outcome ? `finished, as one of two${record.part_outcome === "partial" ? ", without the files left out" : ""}` : `outcome: ${record.outcome}`);
   if (!record.part_of) sayNotShown(record);
   if (record.session_id) tell(`session: ${record.session_id}`);
   if (record.content_tree) tell(`content: ${record.content_tree}`);

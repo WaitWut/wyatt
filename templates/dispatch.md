@@ -273,7 +273,8 @@ companies. It prints one `wyatt-run:` and one `outcome:` for the two together:
 - `one-of-two` means the second review did not finish. The one that did does not count. Run
   the command again, and both start over.
 - The `not-only-the-builder:` lines name the commits that made it two. List them in the
-  write-up. A blocking finding in what they changed is not yours to set aside: it gets fixed,
+  write-up. Read both lists side by side: a finding that either reviewer calls blocking is
+  blocking until you have a reason. A blocking finding in what these commits changed is not yours to set aside: it gets fixed,
   or the owner decides.
 - `merge: needs the owner's own yes` means exactly that, whatever they allowed for this run.
 - **Fixing what the reviews find.** When the commits the owner accepted came after the
